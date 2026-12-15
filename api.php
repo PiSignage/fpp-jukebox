@@ -1246,82 +1246,40 @@ function jukeboxVerifyPlayback(
  */
 function jukeboxIsWithinSchedule($config)
 {
-    /*
-     * Scheduling disabled.
-     *
-     * The normal Enable Jukebox setting controls access.
-     */
+    // The manual Enable Jukebox setting is checked by the caller.
     if (empty($config['scheduleEnabled'])) {
         return true;
     }
 
-    // Get configured schedules
-    $schedules =
-        $config['schedules']
-        ?? array();
-
-    // No schedules configured.
+    // Missing/invalid schedule rows must not grant access.
+    $schedules = jukeboxValidScheduleRows($config['schedules'] ?? []);
     if (empty($schedules)) {
         return false;
     }
 
-    // Current FPP/Raspberry Pi time
+    // Use the FPP device's local wall clock, including its configured timezone.
     $currentTime = date('H:i');
 
-    // Check every schedule
     foreach ($schedules as $schedule) {
-        $start = $schedule['start'] ?? '';
-        $end = $schedule['end'] ?? '';
+        $start = $schedule['start'];
+        $end = $schedule['end'];
 
-        // Ignore invalid schedule rows
-        if (
-            !preg_match(
-                '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
-                $start
-            )
-        ) {
-            continue;
-        }
-
-        if (
-            !preg_match(
-                '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
-                $end
-            )
-        ) {
-            continue;
-        }
-
-        // Same start/end means available all day
+        // Same start/end means available all day.
         if ($start === $end) {
             return true;
         }
 
-        // Normal schedule.
-        // Example:
-        // 18:00 -> 22:00
+        // Start is inclusive and end is exclusive.
         if ($start < $end) {
-            if (
-                $currentTime >= $start &&
-                $currentTime < $end
-            ) {
+            if ($currentTime >= $start && $currentTime < $end) {
                 return true;
             }
-            continue;
-        }
-
-        // Overnight schedule
-        // Example:
-        // 18:00 -> 01:00
-        if (
-            $currentTime >= $start ||
-            $currentTime < $end
-        ) {
+        } elseif ($currentTime >= $start || $currentTime < $end) {
+            // Overnight windows span local midnight.
             return true;
         }
     }
 
-    // Current time isn't inside any configured schedule
     return false;
 }
 

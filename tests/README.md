@@ -113,3 +113,19 @@ in Stage 3.2/3.3, not this stage.
 
 Windows PowerShell users can run `npm.cmd test` instead of `npm test`
 if script execution is disabled.
+
+## Stage 3.2 scheduling logic
+
+`SchedulingTest.php` checks the actual status and play API routes with
+controlled local time: normal, overnight, multiple, overlapping and all-day
+windows; inclusive opening and exclusive closing; malformed rows, manual
+enable/disable, no FPP request outside scheduled hours, and UK daylight
+saving transitions. The test clock uses Europe/London, but production
+continues to use the FPP device's configured PHP timezone.
+
+`ScheduleFormTest.php` checks the shared schedule validation/form helpers
+directly. Saving or displaying an empty schedule list no longer invents an
+evening window. An enabled schedule without valid rows remains closed, and
+the admin is allowed to remove the last row. Invalid rows are skipped;
+individual schedules with equal valid start/end values remain all-day
+windows. No queue progression changes are included in Stage 3.2.

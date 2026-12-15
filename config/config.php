@@ -101,3 +101,61 @@ function jukeboxReadConfig($configFile)
 
     return jukeboxMergeConfig($saved);
 }
+
+/**
+ * Only canonical 24-hour HH:MM strings are valid schedule times.
+ */
+function jukeboxIsValidScheduleTime($value)
+{
+    return is_string($value) &&
+        preg_match('/\A(?:[01]\d|2[0-3]):[0-5]\d\z/', $value) === 1;
+}
+
+/**
+ * Return usable schedule rows in their saved order, without inventing times.
+ */
+function jukeboxValidScheduleRows($schedules)
+{
+    if (!is_array($schedules)) {
+        return [];
+    }
+
+    $valid = [];
+    foreach ($schedules as $schedule) {
+        if (!is_array($schedule)) {
+            continue;
+        }
+
+        $start = $schedule['start'] ?? null;
+        $end = $schedule['end'] ?? null;
+
+        if (jukeboxIsValidScheduleTime($start) && jukeboxIsValidScheduleTime($end)) {
+            $valid[] = ['start' => $start, 'end' => $end];
+        }
+    }
+
+    return $valid;
+}
+
+/**
+ * Convert submitted schedule rows to the saved format.
+ * Pair fields by their submitted index; never supply an implicit time window.
+ */
+function jukeboxSchedulesFromForm($starts, $ends)
+{
+    if (!is_array($starts) || !is_array($ends)) {
+        return [];
+    }
+
+    $schedules = [];
+    foreach ($starts as $index => $start) {
+        $end = $ends[$index] ?? null;
+        if (!is_string($start) || !is_string($end)) {
+            continue;
+        }
+
+        $schedules[] = ['start' => trim($start), 'end' => trim($end)];
+    }
+
+    return jukeboxValidScheduleRows($schedules);
+}

@@ -97,66 +97,11 @@ if (
     isset($_POST['saveJukebox'])
 ) {
 
-    // Build schedules
-    $schedules = array();
-
-    $scheduleStarts =
-        $_POST['scheduleStart'] ?? array();
-
-    $scheduleEnds =
-        $_POST['scheduleEnd'] ?? array();
-
-    foreach (
-        $scheduleStarts as $index => $start
-    ) {
-        $start = trim($start);
-        $end = trim(
-            $scheduleEnds[$index] ?? ''
-        );
-
-        // Ignore incomplete rows.
-        if ($start === '' || $end === '') {
-            continue;
-        }
-
-        // Basic time validation.
-        $startValid =
-            preg_match(
-                '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
-                $start
-            );
-
-        $endValid =
-            preg_match(
-                '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
-                $end
-            );
-
-        if (!$startValid || !$endValid) {
-            continue;
-        }
-
-        $schedules[] = array(
-            'start' => $start,
-            'end' => $end
-        );
-    }
-
-    /*
-     * If scheduling is enabled but no valid
-     * schedules exist, create one default row.
-     */
-
-    if (
-        isset($_POST['scheduleEnabled']) &&
-        empty($schedules)
-    ) {
-
-        $schedules[] = array(
-            'start' => '18:00',
-            'end' => '23:00'
-        );
-    }
+    // Build schedules without creating a default window when none are valid.
+    $schedules = jukeboxSchedulesFromForm(
+        $_POST['scheduleStart'] ?? [],
+        $_POST['scheduleEnd'] ?? []
+    );
 
     // Theme configuration //
     // Selected theme preset
@@ -881,17 +826,9 @@ usort(
 
                     <div id="scheduleContainer">
                         <?php
-                        $schedules =
-                            $config['schedules']
-                            ?? array();
-
-                        if (empty($schedules)) {
-                            $schedules[] =
-                                array(
-                                    'start' => '18:00',
-                                    'end' => '23:00'
-                                );
-                        }
+                        $schedules = jukeboxValidScheduleRows(
+                            $config['schedules'] ?? []
+                        );
                         ?>
 
                         <?php foreach (
@@ -911,7 +848,6 @@ usort(
                                         name="scheduleStart[]"
                                         value="<?= htmlspecialchars(
                                                     $schedule['start']
-                                                        ?? '18:00'
                                                 ) ?>">
                                 </div>
 
@@ -926,7 +862,6 @@ usort(
                                         name="scheduleEnd[]"
                                         value="<?= htmlspecialchars(
                                                     $schedule['end']
-                                                        ?? '23:00'
                                                 ) ?>">
                                 </div>
 
@@ -949,9 +884,9 @@ usort(
                     </button>
 
                     <div class="form-text mt-2">
-                        The jukebox will be available
-                        during any of the configured
-                        time periods.
+                        The jukebox will be available during any configured time period.
+                        When scheduling is enabled and there are no valid time periods,
+                        the jukebox remains closed. Equal start and end times mean all day.
                     </div>
                 </div>
 
@@ -1870,16 +1805,6 @@ usort(
                 button.addEventListener(
                     'click',
                     function() {
-                        const rows =
-                            scheduleContainer.querySelectorAll(
-                                '.schedule-row'
-                            );
-
-                        // Always keep at least one schedule row
-                        if (rows.length <= 1) {
-                            return;
-                        }
-
                         row.remove();
                     }
                 );
