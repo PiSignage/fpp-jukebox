@@ -1,0 +1,94 @@
+# Jukebox regression tests — Stage 2
+
+This is a development-only test harness. It is not needed by the FPP plugin at
+runtime. Do not run the installation/uninstallation scripts as part of tests
+or point tests at an actual FPP installation.
+
+## Requirements
+
+- PHP 8.1 or newer with the extensions required by PHPUnit 10 (including DOM,
+  mbstring, XML and XMLWriter), `proc_open` enabled and
+  `allow_url_fopen` enabled.
+- Composer 2.
+- Node.js 20 or newer.
+- A development machine with permission to start PHP's built-in HTTP server on
+  ephemeral loopback ports. Use Linux/macOS or WSL for the PHP suite.
+
+From the repository root:
+
+```sh
+composer install
+composer test
+npm test
+```
+
+Node uses its built-in test runner and has no npm dependencies to install.
+Composer creates local development dependencies under `vendor/`; they are
+ignored by Git. These dependencies are not required or installed on FPP.
+If the branch is checked out on a separate development machine, the commands
+above are sufficient. The regression harness does not require FPP.
+
+## How isolation works
+
+### PHP
+
+`ApiSandbox` starts two PHP servers bound only to random loopback ports:
+one for the actual plugin handlers and one fake FPP API. Each test gets its
+own temporary media, configuration, queue, statistics, lockout and lock
+directory. The FPP plugin route adapter uses the actual
+`getEndpointsfppJukebox()` registration and provides FPP's JSON helper.
+HTTP requests use the actual registered endpoint functions, including JSON
+request bodies, real HTTP status codes and the actual playback verification loop.
+
+The copy of `api.php` in the temporary directory redirects the hard-coded
+FPP origin to the mock and redirects calls to `date()` and `time()` to a
+controllable test clock. The original tracked file is never changed. The
+clock is set to Europe/London in the test server; tests can change the
+instant using `setClock()`. The current implementation does not simulate
+`microtime()` or `usleep()`, so verification timeouts still take real time.
+If production introduces new external dependencies, extend the harness before
+testing them.
+
+FPP responses are scripted in request order. The mock records raw request
+targets (e.g. the exact percent-encoded filename), including unexpected
+requests, and returns HTTP 500 if the method or path does not match.
+Assert both outcomes and the complete request log in playback tests.
+No test uses actual FPP media or configuration. Both servers are stopped and
+temporary files removed in teardown, including startup failures.
+
+This runner tests the plugin API, not FPP's own request parsing or player
+implementation; version-specific encoding and playback behaviour still need
+real FPP validation. Do not interpret mock success as proof of that behaviour.
+
+### JavaScript
+
+`createBrowserHarness()` loads the full production `www/js/jukebox.js` into
+a fresh Node VM context. It provides scripted Fetch responses, stub document
+elements, captured console messages and a deterministic clock for Date and
+timers. It does not contact FPP or require Chromium. Each context represents
+an independent tablet; tests can inspect state using `run()`, move the
+clock with `clock.advance(ms)`, and flush asynchronous callbacks using
+`await settle()`.
+
+The harness scripts the current idle bootstrap requests automatically,
+and records all subsequent Fetch calls. Use `expect()` to script them and
+`assertConsumed()` at the end of each test to detect unexpected requests.
+Fake timers fire synchronously when advanced; await `settle()` between
+advances when timer callbacks schedule asynchronous work. DOM stubs are
+deliberately minimal. This is not a browser rendering test; browser-level
+Playwright tests are planned later.
+
+## Stage 2 smoke tests
+
+- Read isolated configuration and confirm default merging.
+- Verify scheduled status with scripted idle/playing FPP responses.
+- Read/clear an isolated queue.
+- Start a simple sequence, verify playback and record statistics.
+- Load JavaScript, isolate browser state, share status requests, recover from
+  a failed request, and advance deterministic timers.
+
+Later stages will add cases for scheduled queue progression, overnight and
+multiple schedule windows, filename encoding, playback/recovery, queue
+concurrency and browser interactions. Known production bugs are not fixed
+by this infrastructure commit. No GitHub Actions workflow is added yet;
+continuous integration is a later stage.
