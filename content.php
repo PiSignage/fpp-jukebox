@@ -5,54 +5,14 @@ ini_set('display_startup_errors', '1');
 error_reporting(E_ALL);
 
 require_once 'common.php';
+require_once __DIR__ . '/config/config.php';
 
 $pluginName = "fpp-jukebox";
 
 $configFile = $settings['configDirectory']
     . '/plugin.' . $pluginName . '.json';
 
-$config = array(
-    'enabled' => true,
-    'title' => 'Jukebox',
-    'scheduleEnabled' => false,
-    'schedules' => [
-        [
-            'start' => '18:00',
-            'end' => '20:00'
-        ]
-    ],
-    'lockoutSeconds' => 30,
-    'lockoutStarts' => 'play',
-    'queueEnabled' => false,
-    'queueLimit' => 5,
-    'allowDuplicateQueueSongs' => false,
-    'contentType' => "sequence",
-    'backgroundType' => "sequence",
-    'backgroundSequence' => "",
-    'clockFormat' => "24",
-    'showSongProgress' => true,
-    'qrcode' => [
-        'enabled' => false,
-        'buttonText' => 'Support Our Charity',
-        'title' => 'Support Our Charity',
-        'url' => '',
-        'message' => 'Scan the QR code with your phone to visit our page.',
-    ],
-    'theme' => [
-        'preset' => 'default',
-        'background' => '#111111',
-        'cardBackground' => '#222222',
-        'panelBackground' => '#252525',
-        'text' => '#ffffff',
-        'accent' => '#ffffff',
-        'accentText' => '#000000',
-    ],
-    "ui" => [
-        "hideClock" => false,
-        "hideAttractScreen" => false,
-    ],
-    'sequences' => array(),
-);
+$config = jukeboxReadConfig($configFile);
 
 $themePresets = [
     'default' => [
@@ -110,21 +70,6 @@ function validateThemeColour($value, $default)
     }
 
     return $default;
-}
-
-if (file_exists($configFile)) {
-
-    $saved = json_decode(
-        file_get_contents($configFile),
-        true
-    );
-
-    if (is_array($saved)) {
-        $config = array_replace_recursive(
-            $config,
-            $saved
-        );
-    }
 }
 
 $contentType =

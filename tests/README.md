@@ -92,3 +92,24 @@ multiple schedule windows, filename encoding, playback/recovery, queue
 concurrency and browser interactions. Known production bugs are not fixed
 by this infrastructure commit. No GitHub Actions workflow is added yet;
 continuous integration is a later stage.
+
+## Stage 3.1 configuration regression tests
+
+The API and administration page now load defaults and saved settings through
+`config/config.php`. The test sandbox copies that helper alongside the API.
+`ConfigurationTest.php` exercises the API using real temporary config files:
+missing/invalid JSON, legacy titles, explicit empty lists, ordered lists,
+nested settings, malformed containers and preservation of saved values.
+
+The JSON example and installer fallback are checked by Node tests without
+running the installer. The three default definitions are checked for
+equivalence; the default inactive schedule is 18:00–20:00, matching the
+previous API/admin defaults.
+
+A malformed saved file is not overwritten by loading it. Invalid list
+containers become empty lists; valid list contents remain untouched.
+Validation of individual schedule rows and schedule transitions is covered
+in Stage 3.2/3.3, not this stage.
+
+Windows PowerShell users can run `npm.cmd test` instead of `npm test`
+if script execution is disabled.

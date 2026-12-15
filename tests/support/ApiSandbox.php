@@ -15,7 +15,7 @@ final class ApiSandbox
     {
         $this->root = sys_get_temp_dir() . '/jukebox-test-' . bin2hex(random_bytes(12));
         try {
-            mkdir($this->root . '/media/plugins/fpp-jukebox', 0700, true);
+            mkdir($this->root . '/media/plugins/fpp-jukebox/config', 0700, true);
             mkdir($this->root . '/media/config', 0700, true);
             mkdir($this->root . '/tmp', 0700, true);
             $this->setClock('2026-12-15T18:00:00+00:00');
@@ -32,6 +32,10 @@ final class ApiSandbox
             $adapted = preg_replace('/\bdate\s*\(/', 'jukeboxTestDate(', $adapted);
             $adapted = preg_replace('/\btime\s*\(/', 'jukeboxTestTime(', $adapted);
             file_put_contents($this->root . '/media/plugins/fpp-jukebox/api.php', $adapted);
+            if (!copy(__DIR__ . '/../../config/config.php',
+                $this->root . '/media/plugins/fpp-jukebox/config/config.php')) {
+                throw new RuntimeException('Unable to copy shared configuration loader');
+            }
             $this->apiOrigin = $this->startServer('api-router.php');
         } catch (Throwable $error) {
             $this->close();
@@ -48,6 +52,18 @@ final class ApiSandbox
     public function config(array $config): void
     {
         $this->writeJson('media/config/plugin.fpp-jukebox.json', $config);
+    }
+
+    public function rawConfig(string $contents): void
+    {
+        if (file_put_contents($this->root . '/media/config/plugin.fpp-jukebox.json', $contents, LOCK_EX) === false) {
+            throw new RuntimeException('Unable to write raw config');
+        }
+    }
+
+    public function readRawConfig(): string
+    {
+        return file_get_contents($this->root . '/media/config/plugin.fpp-jukebox.json');
     }
 
     public function queue(array $queue): void

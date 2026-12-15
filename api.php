@@ -105,74 +105,11 @@ function getEndpointsfppJukebox()
  * --------------------------------------------------------------------------
  */
 
-function jukeboxDefaultConfig()
-{
-    return array(
-        'enabled' => true,
-        'scheduleEnabled' => false,
-        'schedules' => [
-            [
-                'start' => '18:00',
-                'end' => '20:00'
-            ]
-        ],
-        'lockoutSeconds' => 30,
-        'lockoutStarts' => 'play',
-        'queueEnabled' => false,
-        'queueLimit' => 5,
-        'allowDuplicateQueueSongs' => false,
-        'backgroundSequence' => '',
-        "contentType" => "sequence",
-        "backgroundType" => "sequence",
-        "backgroundSequence" => "",
-        "clockFormat" => "24",
-        "showSongProgress" => true,
-        "qrcode" => [
-            "enabled" => false,
-            "buttonText" => "Support Our Charity",
-            "title" => "Support Our Charity",
-            "url" => "",
-            "message" => "Scan the QR code with your phone to visit our page.",
-        ],
-        "theme" => [
-            "preset" => "default",
-            "background" => "#111111",
-            "cardBackground" => "#222222",
-            "panelBackground" => "#252525",
-            "text" => "#ffffff",
-            "accent" => "#ffffff",
-            "accentText" => "#000000",
-        ],
-        "ui" => [
-            "hideClock" => false,
-            "hideAttractScreen" => false,
-        ],
-        'sequences' => array()
-    );
-}
+require_once __DIR__ . '/config/config.php';
 
-// Load configuration
 function jukeboxLoadConfig()
 {
-    $config = jukeboxDefaultConfig();
-
-    if (!file_exists(JUKEBOX_CONFIG_FILE)) {
-        return $config;
-    }
-
-    $contents = file_get_contents(JUKEBOX_CONFIG_FILE);
-
-    if ($contents === false) {
-        return $config;
-    }
-
-    $saved = json_decode($contents, true);
-
-    if (!is_array($saved)) {
-        return $config;
-    }
-
-    return array_replace_recursive($config, $saved);
+    return jukeboxReadConfig(JUKEBOX_CONFIG_FILE);
 }
 
 
