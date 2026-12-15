@@ -129,3 +129,24 @@ evening window. An enabled schedule without valid rows remains closed, and
 the admin is allowed to remove the last row. Invalid rows are skipped;
 individual schedules with equal valid start/end values remain all-day
 windows. No queue progression changes are included in Stage 3.2.
+
+## Stage 3.3 scheduled queue progression
+
+`ScheduledQueueTest.php` exercises FIFO playback, resumed background sequences
+and playlists, active playback, overnight queues, manual disable, and closing
+at a boundary. An optional `clock` value in a mock FPP response moves the
+sandbox wall clock during the request, so the test can prove the server
+rechecks availability before dequeuing.
+
+The touchscreen sends `{"onlyIfUnavailable":true}` with automatic
+`/queue/clear` requests. The API checks availability under the playback lock;
+a stale closing request cannot discard a new window's queue. Manual admin
+queue clearing remains unconditional. Closure responses from `/queue/next`
+explicitly report availability and queue length.
+
+`scheduled-queue.test.cjs` tests the full touchscreen script using simulated
+screens, status requests and timers: in-hours progression, recognition of
+playback from idle, schedule closure during playback or queue requests, an
+initial closed connection, lockout expiry, draining an idle queue and reopening.
+Real FPP playback and the reported filename compatibility issues still need
+further testing in later stages.

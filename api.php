@@ -1655,6 +1655,26 @@ function jukeboxClearQueue()
  * --------------------------------------------------------------------------
  */
 
+/**
+ * Called with the playback lock held. Never stops currently playing media.
+ */
+function jukeboxDiscardUnavailableQueue($config)
+{
+    if (!jukeboxClearQueue()) {
+        return jukeboxError('Unable to clear the jukebox queue.');
+    }
+
+    return json(array(
+        'success' => true,
+        'queued' => false,
+        'available' => false,
+        'enabled' => !empty($config['enabled']),
+        'scheduled' => jukeboxIsWithinSchedule($config),
+        'queueLength' => 0,
+        'message' => 'Jukebox is no longer available.'
+    ));
+}
+
 function jukeboxPlayNextQueued()
 {
     // Prevent concurrent playback and queue processing.
@@ -1680,13 +1700,7 @@ function jukeboxPlayNextQueued()
             empty($config['enabled']) ||
             !jukeboxIsWithinSchedule($config)
         ) {
-            jukeboxClearQueue();
-
-            return json(array(
-                'success' => true,
-                'queued' => false,
-                'message' => 'Jukebox is no longer available.'
-            ));
+            return jukeboxDiscardUnavailableQueue($config);
         }
 
         $queue = jukeboxLoadQueue();
@@ -1721,6 +1735,12 @@ function jukeboxPlayNextQueued()
                 'alreadyPlaying' => true,
                 'message' => 'A jukebox song is already playing.'
             ));
+        }
+
+        // FPP status checks may have taken us across the schedule boundary.
+        $config = jukeboxLoadConfig();
+        if (empty($config['enabled']) || !jukeboxIsWithinSchedule($config)) {
+            return jukeboxDiscardUnavailableQueue($config);
         }
 
         // Get the first item in the queue.
@@ -2102,6 +2122,23 @@ function jukeboxClearQueueApi()
     }
 
     try {
+        $input = json_decode(file_get_contents('php://input'), true);
+        $onlyIfUnavailable = ($input['onlyIfUnavailable'] ?? false) === true;
+
+        // A delayed touchscreen request must not clear a new window's queue.
+        // The administration clear command remains unconditional.
+        if ($onlyIfUnavailable) {
+            $config = jukeboxLoadConfig();
+            if (!empty($config['enabled']) && jukeboxIsWithinSchedule($config)) {
+                return json(array(
+                    'success' => true,
+                    'cleared' => false,
+                    'available' => true,
+                    'queueLength' => count(jukeboxLoadQueue())
+                ));
+            }
+        }
+
         if (!jukeboxClearQueue()) {
             return jukeboxError(
                 'Unable to clear the jukebox queue.'
@@ -2110,7 +2147,8 @@ function jukeboxClearQueueApi()
 
         return json(array(
             'success' => true,
-            'queueLength' => 0
+            'queueLength' => 0,
+            'cleared' => true
         ));
     } finally {
         jukeboxReleasePlaybackLock($playbackLock);

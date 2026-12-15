@@ -73,7 +73,10 @@ async function createBrowserHarness({ elements = {}, start } = {}) {
 
     const document = {
         getElementById: id => elements[id] ?? null,
-        querySelectorAll: () => [],
+        querySelectorAll: selector => selector === '.jukebox-screen'
+            ? ['selectionScreen', 'playingScreen', 'disabledScreen', 'lockoutScreen', 'loadingScreen']
+                .map(id => elements[id]).filter(Boolean)
+            : [],
         addEventListener: (event, fn) => listeners.set(event, fn),
     };
 

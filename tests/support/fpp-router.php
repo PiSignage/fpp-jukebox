@@ -29,6 +29,12 @@ if (!$expected || $actual['method'] !== ($expected['method'] ?? 'GET') ||
     return;
 }
 
+// Optional simulated wall-clock advance while an FPP request is in flight.
+if (isset($expected['clock'])) {
+    file_put_contents($root . '/clock.txt',
+        (string) (new DateTimeImmutable($expected['clock']))->getTimestamp(), LOCK_EX);
+}
+
 http_response_code($expected['status'] ?? 200);
 echo array_key_exists('raw', $expected)
     ? $expected['raw']
