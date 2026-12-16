@@ -21,17 +21,20 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 - Semi-transparent panels that adapt to the selected theme
 - Manual jukebox enable/disable control
 - Optional scheduled availability with multiple time windows
-- Configurable selection lockout with refresh persistence
+- Server-managed selection lockout shared across connected tablets
+- Multi-tablet Now Playing, queue and lockout synchronisation
 - Live FPP playback status monitoring
 - Automatic playback recovery after a touchscreen refresh
-- Background Sequence and Background Playlist support
+- Background Sequence, Playlist and Video support, or no configured background
 - Immediate interruption of a background playlist for guest selections
 - Automatic return to background playback
 - Optional song queue with configurable limit
 - Optional duplicate songs in the queue
 - Compact queue button showing the queue count, with a modal for upcoming songs
 - Admin queue management
-- Automatic queue clearing when the jukebox becomes unavailable
+- Automatic queue clearing when the jukebox becomes unavailable or queueing is disabled
+- FIFO queue progression protected against concurrent tablet requests
+- Support for filenames containing spaces and other special characters
 - Per-sequence and daily play statistics
 - Statistics dashboard with today, yesterday, last 7 days, last 30 days and lifetime totals
 - Daily plays chart and most-played songs by period
@@ -51,7 +54,9 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 
 Install the plugin through the FPP Plugin Manager or clone the repository into the appropriate FPP plugin directory.
 
-The plugin installation process creates the required plugin data directories and default configuration.
+The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
+
+Composer, PHPUnit and Node.js are development-only tools. They are not needed by the plugin on FPP.
 
 After installation, open the plugin configuration page from the FPP Plugin Manager.
 
@@ -75,7 +80,7 @@ Guests can:
 - Open an optional QR code pop-up to scan a configured link
 - Wake the interface from its inactivity attract screen by interacting with it
 
-The interface continuously monitors FPP playback so it can react when a selected sequence starts and finishes.
+The interface continuously monitors FPP playback so it can react when a selected sequence starts and finishes. Multiple tablets connected to the same FPP instance share the current playback, queue and lockout state. A tablet can recover this information on refresh or after a temporary connection failure.
 
 ## Touchscreen Inactivity Behaviour
 
@@ -111,7 +116,7 @@ Each configured jukebox entry can have:
 
 Only enabled entries are available to guests.
 
-Sequence files are provided by FPP and are not uploaded through the jukebox plugin.
+Sequence files are provided by FPP and are not uploaded through the jukebox plugin. Filenames are preserved literally (including spaces, plus signs, percent signs and Unicode) and encoded as a URL path segment when making a playback request. Both immediate and queued playback use the same filename handling.
 
 ## QR Code Button
 
@@ -199,7 +204,7 @@ Multiple schedule windows can be configured, for example:
 - 17:00 - 19:00
 - 20:00 - 22:00
 
-When scheduling is enabled, the jukebox is available only while the current time falls within one of the configured windows.
+When scheduling is enabled, the jukebox uses the FPP device’s local time. A valid window includes its start time and excludes its end time. Overnight windows such as `22:00`–`02:00` are supported. Equal valid start and end times mean all-day availability; scheduling enabled with no valid windows means the jukebox is closed. Invalid schedule entries are ignored.
 
 If availability ends while a jukebox song is already playing, the current song is allowed to finish. Songs still waiting in the queue are discarded, and normal background playback can then continue.
 
@@ -207,7 +212,7 @@ If availability ends while a jukebox song is already playing, the current song i
 
 A configurable lockout prevents repeated immediate selections from the touchscreen.
 
-The lockout begins when a jukebox selection is started. Its state is stored by the touchscreen so refreshing the page does not bypass it.
+The lockout is reserved by the FPP plugin when a direct selection is started and released if playback fails. Its state is stored on the server, so refreshing or using another tablet does not bypass the lockout when queueing is disabled. Queue-enabled mode still allows guests to add waiting selections according to queue availability and duplicate settings.
 
 If the selected song is still playing when the lockout expires, the selection interface becomes available again.
 
@@ -215,10 +220,13 @@ If the song finishes before the lockout expires, the lockout screen remains unti
 
 ## Background Playback
 
-FPP Jukebox supports two background playback modes:
+FPP Jukebox supports three background playback modes:
 
 - Sequence
 - Playlist
+- Video
+
+A background item is optional. If none is selected, guest content can still be played and queued.
 
 The background remains controlled by FPP. The jukebox interrupts it only when required for a guest selection.
 
@@ -272,11 +280,17 @@ Song B
 Background Playlist resumes
 ```
 
+### Background Video
+
+When Background Type is set to `Video`, select the media file FPP normally plays in the background. The plugin recognises that video as background playback, rather than a guest selection. Guest videos use `Insert Playlist Immediate`; direct guest sequence starts retain the normal FPP sequence start behaviour. Resumption depends on FPP's configured background playback.
+
 ## Queue
 
 The jukebox queue is optional.
 
-When the queue is disabled, guest selections are played immediately according to the configured background playback mode.
+When the queue is disabled, guest selections are played immediately according to the configured background playback mode, subject to the shared lockout.
+
+Disabling queueing in administration clears all waiting songs without stopping the current song. Re-enabling starts with an empty queue. Connected tablets update their queue display automatically. If a settings save is rejected because another playback request is in progress, try saving again once it completes.
 
 When the queue is enabled:
 
@@ -285,6 +299,8 @@ When the queue is enabled:
 3. When the current jukebox song finishes, the next queued song starts automatically.
 4. This continues until the queue is empty.
 5. When no queued songs remain, normal FPP background playback continues.
+
+Waiting songs retain FIFO priority even during a brief idle or background-playback gap. The server serialises playback and queue changes so simultaneous requests from multiple tablets cannot advance the same queue twice.
 
 With a background playlist, queued songs use `Insert Playlist Immediate`, allowing the background playlist to resume and then be interrupted by the next queued jukebox song.
 
@@ -349,9 +365,9 @@ The touchscreen monitors FPP playback status to detect:
 - Transition to the next queued song
 - Return to background playback
 
-The plugin uses FPP's current playlist information to distinguish the configured background from jukebox playback.
+The plugin uses FPP's playlist, sequence and media information to distinguish the configured background from jukebox playback. A successful FPP command alone is not proof of playback: the plugin checks that the requested content actually starts before recording the play.
 
-Temporary status request failures are tolerated before the touchscreen reports a playback error.
+Temporary FPP status failures are not treated as idle. Existing playback remains monitored, and the plugin will not advance a queue based only on an unavailable status. A failed queued start restores the waiting entry when possible; an item that repeatedly fails may need administrator removal. The touchscreen reconnects automatically after temporary communication failures.
 
 ## Page Refresh Recovery
 
@@ -399,7 +415,7 @@ The plugin includes a live administration status page showing information such a
 - Current/Now Playing information
 - Play statistics and daily history
 
-The status page understands both configured background types and distinguishes background playback from guest jukebox playback.
+The status page displays FPP playback and distinguishes configured background playback from guest jukebox playback.
 
 ## API
 
@@ -430,6 +446,14 @@ GET /fpp-playlists
 
 Returns playlists available from FPP.
 
+### Videos
+
+```text
+GET /fpp-videos
+```
+
+Returns videos available from FPP.
+
 ### Artwork
 
 ```text
@@ -444,7 +468,7 @@ Returns available artwork.
 GET /status
 ```
 
-Returns current jukebox availability and FPP playback status, including enabled state, scheduled state, availability, playing state, FPP status, current playlist, and lockout duration.
+Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, playback timing, `lockoutSeconds` and `lockoutRemaining`. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
 
 ### Play
 
@@ -471,7 +495,7 @@ POST /queue/remove
 POST /queue/clear
 ```
 
-These endpoints retrieve the queue, start the next queued song, remove an item, and clear the queue.
+These endpoints retrieve the queue, start the next queued song, remove an item, and clear the queue. Busy playback mutations return HTTP 503 for retry. Admin removal accepts an integer `index` and optional `expectedSequence` to guard against removing a changed entry (HTTP 409). Automatic clearing uses `onlyIfUnavailable: true` to avoid clearing a queue after the jukebox has reopened.
 
 ### Statistics
 
@@ -579,13 +603,13 @@ The queue button appears only when there are songs waiting. It is normal for the
 
 Check the plugin status page and confirm that the current jukebox song has actually finished.
 
-The next queue item is started only after the plugin detects that current jukebox playback has ended.
+The next queue item is started only after the plugin detects that current jukebox playback has ended. Check that queueing is enabled, the schedule is open and FPP is responding. If a waiting item cannot be started, check the filename and remove that failed item from the queue if necessary.
 
 ### Touchscreen shows a playback error
 
 Check that FPP is running and that the local FPP API is responding.
 
-The touchscreen tolerates temporary status failures, but repeated failures cause the current playback state to be treated as unknown.
+The touchscreen tolerates temporary status failures and continues checking playback. If the connection is lost, wait for it to recover. If FPP accepts a command but the requested content cannot be verified, check the actual filename and FPP playback status before trying again.
 
 ### Touchscreen still shows old CSS or JavaScript
 
@@ -614,6 +638,20 @@ FPP remains responsible for the main show schedule and background playback.
 The jukebox is designed to temporarily take control when a guest makes a selection and then return control to the normal FPP playback flow.
 
 For background playlists, the plugin intentionally uses FPP's insertion behaviour rather than restarting the background playlist. This preserves the background playlist position when guest songs interrupt it.
+
+## Development and testing
+
+The regression suite runs independently of FPP, using temporary configuration and mock loopback HTTP servers for PHP and simulated touchscreen clients for JavaScript. See [tests/README.md](tests/README.md) for requirements, commands, coverage and real-device validation.
+
+On a development computer:
+
+```sh
+composer install
+composer run-script --timeout=0 test
+npm test
+```
+
+On Windows PowerShell, use `npm.cmd test` if script execution is disabled. Do not run the test harness against a live FPP installation.
 
 ## License
 

@@ -1,4 +1,4 @@
-# Jukebox regression tests — Stage 2
+# Jukebox regression tests
 
 This is a development-only test harness. It is not needed by the FPP plugin at
 runtime. Do not run the installation/uninstallation scripts as part of tests
@@ -12,21 +12,24 @@ or point tests at an actual FPP installation.
 - Composer 2.
 - Node.js 20 or newer.
 - A development machine with permission to start PHP's built-in HTTP server on
-  ephemeral loopback ports. Use Linux/macOS or WSL for the PHP suite.
+  ephemeral loopback ports. The sandbox supports Windows and Linux; macOS/WSL
+  are also suitable development environments.
 
 From the repository root:
 
 ```sh
 composer install
-composer test
+composer run-script --timeout=0 test
 npm test
 ```
 
 Node uses its built-in test runner and has no npm dependencies to install.
 Composer creates local development dependencies under `vendor/`; they are
 ignored by Git. These dependencies are not required or installed on FPP.
-If the branch is checked out on a separate development machine, the commands
-above are sufficient. The regression harness does not require FPP.
+The regression harness does not require FPP. Composer resolves the development
+dependencies from composer.json; no Composer lock file is committed. Windows
+PowerShell users can use npm.cmd test when npm.ps1 is blocked. The suite may
+take more than five minutes on Windows, hence the disabled Composer timeout.
 
 ## How isolation works
 
@@ -44,8 +47,9 @@ The copy of `api.php` in the temporary directory redirects the hard-coded
 FPP origin to the mock and redirects calls to `date()` and `time()` to a
 controllable test clock. The original tracked file is never changed. The
 clock is set to Europe/London in the test server; tests can change the
-instant using `setClock()`. The current implementation does not simulate
-`microtime()` or `usleep()`, so verification timeouts still take real time.
+instant using `setClock()`. Verification timing uses a request-local virtual
+monotonic clock, while actual HTTP communication and concurrency barriers
+retain real timeouts.
 If production introduces new external dependencies, extend the harness before
 testing them.
 
@@ -75,8 +79,8 @@ and records all subsequent Fetch calls. Use `expect()` to script them and
 `assertConsumed()` at the end of each test to detect unexpected requests.
 Fake timers fire synchronously when advanced; await `settle()` between
 advances when timer callbacks schedule asynchronous work. DOM stubs are
-deliberately minimal. This is not a browser rendering test; browser-level
-Playwright tests are planned later.
+deliberately minimal. This is not a browser rendering test; physical touchscreen and FPP checks
+remain necessary. The multi-tablet tests may also use a shared scripted server.
 
 ## Stage 2 smoke tests
 
@@ -87,11 +91,8 @@ Playwright tests are planned later.
 - Load JavaScript, isolate browser state, share status requests, recover from
   a failed request, and advance deterministic timers.
 
-Later stages will add cases for scheduled queue progression, overnight and
-multiple schedule windows, filename encoding, playback/recovery, queue
-concurrency and browser interactions. Known production bugs are not fixed
-by this infrastructure commit. No GitHub Actions workflow is added yet;
-continuous integration is a later stage.
+The stage sections below record how the suite evolved. Later stages extend
+these smoke tests; Stage 6 records release validation and CI setup.
 
 ## Stage 3.1 configuration regression tests
 
@@ -258,9 +259,9 @@ or playing background content; a newly accepted selection returns
 A full queue still rejects new entries in that interval.
 
 Queue-next rechecks queue enablement after the FPP status request.
-Disabling queueing preserves waiting entries, but prevents them from
-starting; an administrator can clear them explicitly. Closing the jukebox
-or its schedule still discards waiting entries as before.
+At Stage 5.1, disabling queueing retained waiting entries without starting
+them. Stage 5.2 replaced this policy: disabling now clears waiting entries.
+Closing the jukebox or its schedule also discards waiting entries.
 
 Admin removal accepts a nonnegative JSON integer index and optionally
 `expectedSequence`. A changed item at the position returns HTTP 409
@@ -344,4 +345,63 @@ same queue setting before/after disabling and re-enabling queueing,
 without issuing a playback command. The Stage 5.2 PHP concurrency cases
 remain the authoritative tests of server locking. The simulated browser
 server is not an FPP emulator or substitute for the real API tests.
-Real FPP and physical two-tablet validation are still required.
+Real FPP and physical two-tablet validation are separate from these automated tests.
+
+## Stage 6.1 real-device release validation
+
+The maintainer reported all 173 PHP and 61 JavaScript tests passing (234
+automated tests) and all 22 real FPP validation checks passing on the Stage
+5.3 development commit `cd41512`. This is the validation record, not an
+assertion that every supported FPP version or future commit has been tested.
+
+Repeat these checks on a test FPP installation with two tablets before
+releasing substantial playback changes:
+
+### Playback and filenames
+
+- [ ] Sequence without spaces.
+- [ ] Sequence containing spaces.
+- [ ] Sequence containing special characters.
+- [ ] Video selection.
+- [ ] Background sequence resumes.
+- [ ] Background playlist resumes.
+- [ ] Playback with no configured background.
+
+### Queue and scheduling
+
+- [ ] FIFO progression.
+- [ ] Progression inside an enabled schedule.
+- [ ] Full queue and duplicate prevention.
+- [ ] Disable queue during playback: waiting entries are cleared, current song continues.
+- [ ] Re-enable queue: starts empty.
+- [ ] Schedule closes during playback.
+- [ ] Schedule reopens.
+
+### Two-tablet synchronisation
+
+- [ ] A song started on tablet one is shown on tablet two.
+- [ ] Queue additions from both tablets.
+- [ ] Only one next song starts on completion.
+- [ ] Shared lockout with queue disabled.
+- [ ] Tablet refresh during playback.
+- [ ] Disconnect and reconnect a tablet.
+- [ ] Administrator removal and clear reflected on both tablets.
+- [ ] Queue enable/disable reflected without refreshing either tablet.
+
+## Stage 6.2 continuous integration
+
+The development-only workflow `.github/workflows/regression-tests.yml`
+runs regression checks for pushes and pull requests targeting `main`,
+pushes to `development/regression-tests`, and manual dispatch when the
+workflow is available on the default branch. It lints the PHP sources,
+runs PHPUnit on Linux (PHP 8.1 and 8.3) and Windows (PHP 8.3), and runs the
+Node suite on Node 20 and 24. Each job has read-only repository permissions
+and bounded execution time. No FPP installation, secrets, deployment,
+production configuration, or real playback is part of CI.
+
+Review the actual workflow results before merging; local automated and
+physical-device results above are separate from hosted CI. The test suite
+is not a substitute for testing differences in FPP versions, file formats,
+filesystem behaviour and browser timing. In particular, queue progression
+still relies on a connected touchscreen, and an accepted but unverified FPP
+command could start later than the verification window.
