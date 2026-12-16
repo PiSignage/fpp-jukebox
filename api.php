@@ -652,6 +652,26 @@ function jukeboxGetStatus()
 
 
 // Start sequence
+/**
+ * Build the same FPP playback URL for immediate and queued selections.
+ * Encode the literal filename once, as a single URL path segment.
+ */
+function jukeboxPlaybackUrl($filename, $contentType, $backgroundType, $hasBackground)
+{
+    if ($contentType !== 'video' && !str_ends_with(strtolower($filename), '.fseq')) {
+        $filename .= '.fseq';
+    }
+
+    $encodedFilename = rawurlencode($filename);
+
+    if ($contentType === 'video' || ($hasBackground && $backgroundType === 'playlist')) {
+        return 'http://127.0.0.1/api/command/' .
+            rawurlencode('Insert Playlist Immediate') . '/' . $encodedFilename;
+    }
+
+    return 'http://127.0.0.1/api/playlist/' . $encodedFilename . '/start';
+}
+
 function jukeboxPlay()
 {
     // Prevent concurrent playback requests.
@@ -708,15 +728,16 @@ function jukeboxPlay()
             );
         }
 
-        if (empty($data['sequence'])) {
+        if (!isset($data['sequence']) || $data['sequence'] === '') {
             return jukeboxError(
                 'No sequence specified.'
             );
         }
 
-        $requestedSequence = basename(
-            $data['sequence']
-        );
+        $requestedSequence = $data['sequence'];
+        if (!jukeboxIsValidContentFilename($requestedSequence)) {
+            return jukeboxError('Invalid sequence filename.');
+        }
 
         $selected = null;
 
@@ -839,148 +860,40 @@ function jukeboxPlay()
         // Check whether a background is actually configured.
         $hasBackground = !empty($config['backgroundSequence']);
 
-        /*
-        * Visitor-selected video.
-        *
-        * Videos are inserted directly using
-        * FPP's Insert Playlist Immediate command.
-        */
-        if ($contentType === 'video') {
-            /*
-            * If queueing is disabled and another
-            * jukebox item is currently playing,
-            * stop it before inserting the new video.
-            *
-            * Do not stop the configured background.
-            */
-            if (
-                empty($config['queueEnabled']) &&
-                jukeboxIsPlaying() &&
-                !jukeboxIsBackgroundPlaying()
-            ) {
-                $stopUrl =
-                    'http://127.0.0.1/api/playlists/stop';
+        // Inserted content must stop an existing guest selection before
+        // replacement when queueing is disabled. Leave the background alone.
+        $insert = $contentType === 'video' ||
+            ($hasBackground && $backgroundType === 'playlist');
 
-                $result = jukeboxFppRequest($stopUrl);
-
-                if (!$result['success']) {
-                    return jukeboxError(
-                        'FPP could not stop the current video.'
-                    );
-                }
-
-                usleep(100000);
-            }
-
-            $url =
-                'http://127.0.0.1/api/command/' .
-                rawurlencode(
-                    'Insert Playlist Immediate'
-                ) .
-                '/' .
-                rawurlencode(
-                    $requestedSequence
-                );
-
-            $result = jukeboxFppRequest($url);
-
-            if (!$result['success']) {
-                return jukeboxError(
-                    'Fpp could not insert the video.'
-                );
-            }
-        } elseif (
-            $hasBackground &&
-            $backgroundType === 'playlist'
+        if (
+            $insert &&
+            empty($config['queueEnabled']) &&
+            jukeboxIsPlaying() &&
+            !jukeboxIsBackgroundPlaying()
         ) {
-            /*
-            * Background is an FPP playlist.
-            *
-            * Use Insert Playlist Immediate so FPP
-            * temporarily interrupts the background
-            * playlist and resumes it afterwards.
-            */
-
-            /*
-            * If queueing is disabled and a jukebox
-            * song is currently playing, stop it before
-            * inserting the newly selected song.
-            *
-            * Do not stop anything if the background
-            * playlist itself is currently playing.
-            */
-            if (
-                empty($config['queueEnabled']) &&
-                jukeboxIsPlaying() &&
-                !jukeboxIsBackgroundPlaying()
-            ) {
-                // Stop current inserted jukebox song
-                $stopUrl = 'http://127.0.0.1/api/playlists/stop';
-
-                $result = jukeboxFppRequest($stopUrl);
-
-                if (!$result['success']) {
-                    return jukeboxError(
-                        'FPP could not stop the current sequence.'
-                    );
-                }
-
-                // Give FPP a short moment to return
-                usleep(100000);
-            }
-
-            $sequenceFile = $requestedSequence;
-
-            if (!str_ends_with(
-                strtolower($sequenceFile),
-                '.fseq'
-            )) {
-                $sequenceFile .= '.fseq';
-            }
-
-            $url =
-                'http://127.0.0.1/api/command/' .
-                rawurlencode(
-                    'Insert Playlist Immediate'
-                ) .
-                '/' .
-                rawurlencode(
-                    $sequenceFile
-                );
-
-            $result = jukeboxFppRequest($url);
-
+            $result = jukeboxFppRequest('http://127.0.0.1/api/playlists/stop');
             if (!$result['success']) {
                 return jukeboxError(
-                    'FPP could not insert the sequence.'
+                    $contentType === 'video'
+                        ? 'FPP could not stop the current video.'
+                        : 'FPP could not stop the current sequence.'
                 );
             }
-        } else {
-            // Background is a sequence.
 
-            // Ensure the sequence has the .fseq extension.
-            $sequenceFile = $requestedSequence;
+            usleep(100000);
+        }
 
-            if (!str_ends_with(
-                strtolower($sequenceFile),
-                '.fseq'
-            )) {
-                $sequenceFile .= '.fseq';
-            }
+        $url = jukeboxPlaybackUrl(
+            $requestedSequence, $contentType, $backgroundType, $hasBackground
+        );
+        $result = jukeboxFppRequest($url);
 
-            // Encode the complete filename for the URL.
-            $url =
-                'http://127.0.0.1/api/playlist/' .
-                rawurlencode($sequenceFile) .
-                '/start';
-
-            $result = jukeboxFppRequest($url);
-
-            if (!$result['success']) {
-                return jukeboxError(
-                    'FPP could not insert the sequence.'
-                );
-            }
+        if (!$result['success']) {
+            return jukeboxError(
+                $contentType === 'video'
+                    ? 'FPP could not insert the video.'
+                    : 'FPP could not insert the sequence.'
+            );
         }
 
         // Verify that FPP started the requested content.
@@ -1159,7 +1072,7 @@ function jukeboxVerifyPlayback(
     $timeoutMs = 3000,
     $contentType = 'sequence'
 ) {
-    $expectedSequence = basename($expectedSequence);
+    $expectedSequence = jukeboxFilenameFromPath($expectedSequence);
 
     // Remove .fseq for consistent comparison.
     $expectedName = preg_replace(
@@ -1189,14 +1102,14 @@ function jukeboxVerifyPlayback(
 
                 if ($contentType === 'video') {
                     // Videos are reported in current_song.
-                    $currentName = basename(
+                    $currentName = jukeboxFilenameFromPath(
                         $status['current_song'] ?? ''
                     );
 
-                    $expectedName = basename($expectedSequence);
+                    $expectedName = jukeboxFilenameFromPath($expectedSequence);
                 } else {
                     // Sequences are reported in current_playlist.
-                    $currentPlaylist = basename(
+                    $currentPlaylist = jukeboxFilenameFromPath(
                         $status['current_playlist']['playlist'] ?? ''
                     );
 
@@ -1743,6 +1656,11 @@ function jukeboxPlayNextQueued()
             return jukeboxDiscardUnavailableQueue($config);
         }
 
+        // Reject an invalid stored filename without losing the queue entry.
+        if (!jukeboxIsValidContentFilename($queue[0]['sequence'] ?? null)) {
+            return jukeboxError('Invalid queued sequence filename.');
+        }
+
         // Get the first item in the queue.
         $next = array_shift(
             $queue
@@ -1778,69 +1696,10 @@ function jukeboxPlayNextQueued()
 
         $hasBackground = !empty($config['backgroundSequence']);
 
-        /*
-        * --------------------------------------------------
-        * Video Content / Background Playlist
-        * --------------------------------------------------
-        *
-        * Visitor-selected videos always use
-        * Insert Playlist Immediate.
-        *
-        * Sequences also use Insert Playlist Immediate
-        * when the Background is an FPP playlist.
-        */
-
-        if (
-            $contentType === 'video' ||
-            (
-                $hasBackground &&
-                $backgroundType === 'playlist'
-            )
-        ) {
-            $contentFile = $next['sequence'];
-
-            /*
-        * Sequence content requires .fseq.
-        *
-        * Video content already contains its
-        * media extension, such as .mp4.
-        */
-            if (
-                $contentType === 'sequence' &&
-                !str_ends_with(
-                    strtolower($contentFile),
-                    '.fseq'
-                )
-            ) {
-                $contentFile .= '.fseq';
-            }
-
-            $url =
-                'http://127.0.0.1/api/command/' .
-                rawurlencode(
-                    'Insert Playlist Immediate'
-                ) .
-                '/' .
-                rawurlencode(
-                    $contentFile
-                );
-
-            $result = jukeboxFppRequest($url);
-        } else {
-            // Sequence content with a Background Sequence.
-            $sequenceName =
-                rawurlencode(
-                    $next['sequence']
-                ) .
-                '.fseq';
-
-            $url =
-                'http://127.0.0.1/api/playlist/' .
-                $sequenceName .
-                '/start';
-
-            $result = jukeboxFppRequest($url);
-        }
+        $url = jukeboxPlaybackUrl(
+            $next['sequence'], $contentType, $backgroundType, $hasBackground
+        );
+        $result = jukeboxFppRequest($url);
 
         // FPP rejected the playback request.
         if (

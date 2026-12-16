@@ -159,3 +159,29 @@ function jukeboxSchedulesFromForm($starts, $ends)
 
     return jukeboxValidScheduleRows($schedules);
 }
+
+
+/**
+ * Extract a filename from an FPP-reported path without locale-dependent
+ * basename() behaviour or URL decoding. FPP runs on a Unix filesystem.
+ */
+function jukeboxFilenameFromPath($path)
+{
+    if (!is_string($path)) {
+        return '';
+    }
+
+    $separator = strrpos($path, '/');
+    return $separator === false ? $path : substr($path, $separator + 1);
+}
+
+/** Validate a single literal filename (percent signs are not decoded). */
+function jukeboxIsValidContentFilename($filename)
+{
+    return is_string($filename) &&
+        $filename !== '' &&
+        $filename !== '.' &&
+        $filename !== '..' &&
+        strpbrk($filename, "/\\") === false &&
+        preg_match('/[\x00-\x1F\x7F]/', $filename) === 0;
+}

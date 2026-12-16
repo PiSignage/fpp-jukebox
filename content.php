@@ -239,11 +239,8 @@ if (
 
     foreach ($sequences as $index => $sequenceName) {
 
-        $sequenceName = basename(
-            trim($sequenceName)
-        );
-
-        if ($sequenceName === '') {
+        // Preserve the exact filename supplied by the FPP inventory.
+        if (!jukeboxIsValidContentFilename($sequenceName)) {
             continue;
         }
 
@@ -480,7 +477,7 @@ foreach ($fppSequences as $sequence) {
      */
 
     if (is_string($sequence)) {
-        $sequenceName = basename($sequence);
+        $sequenceName = jukeboxFilenameFromPath($sequence);
     } else {
         $sequenceName =
             $sequence['sequence'] ??
@@ -488,12 +485,10 @@ foreach ($fppSequences as $sequence) {
             $sequence['file'] ??
             '';
 
-        $sequenceName = basename(
-            $sequenceName
-        );
+        $sequenceName = jukeboxFilenameFromPath($sequenceName);
     }
 
-    if ($sequenceName === '') {
+    if (!jukeboxIsValidContentFilename($sequenceName)) {
         continue;
     }
 

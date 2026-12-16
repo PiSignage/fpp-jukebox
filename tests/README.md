@@ -150,3 +150,27 @@ playback from idle, schedule closure during playback or queue requests, an
 initial closed connection, lockout expiry, draining an idle queue and reopening.
 Real FPP playback and the reported filename compatibility issues still need
 further testing in later stages.
+
+## Stage 4.1 playback filenames
+
+`PlaybackFilenameTest.php` drives both immediate and queued playback with
+the same literal content IDs. The mock FPP server checks exact request
+targets, including spaces, repeated spaces, plus, percent escapes, reserved
+characters, apostrophes and UTF-8. It also checks sequence extensions
+(already present, uppercase and repeated literal suffixes), unchanged video
+extensions, playback verification and statistics. Invalid selection paths
+and types are rejected; an invalid queued filename is retained.
+
+Both routes use one URL builder and encode the complete filename exactly
+once with `rawurlencode`. Administration preserves the literal filename
+rather than trimming it. The tests deliberately do not treat a literal
+`%20` in a name as a space.
+
+`playback-filenames.test.cjs` also verifies that touchscreen selection
+requests preserve literal IDs in JSON, without changing the active song
+when queueing another.
+
+The scripted FPP server does not implement FPP's own URL decoding:
+these tests establish what the plugin sends, not that every FPP release
+accepts that encoding. Test against real FPP versions before release,
+especially where earlier versions required different space encoding.
