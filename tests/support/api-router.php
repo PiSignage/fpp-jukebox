@@ -45,6 +45,14 @@ function jukeboxTestUsleep(int $microseconds): void
     $GLOBALS['jukeboxTestElapsedMicroseconds'] += $microseconds;
 }
 
+function jukeboxTestQueueRename(string $from, string $to): bool
+{
+    if (is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-queue-rename')) {
+        return false;
+    }
+    return rename($from, $to);
+}
+
 $settings = [
     'mediaDirectory' => $root . '/media',
     'configDirectory' => $root . '/media/config',

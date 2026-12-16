@@ -2118,7 +2118,7 @@ usort(
                         removeButton.addEventListener(
                             'click',
                             function() {
-                                removeAdminQueueItem(index);
+                                removeAdminQueueItem(index, item.sequence);
                             }
                         );
 
@@ -2141,7 +2141,7 @@ usort(
                 2000
             );
 
-            async function removeAdminQueueItem(index) {
+            async function removeAdminQueueItem(index, expectedSequence) {
                 try {
                     const response =
                         await fetch(
@@ -2151,7 +2151,8 @@ usort(
                                     'Content-Type': 'application/json'
                                 },
                                 body: JSON.stringify({
-                                    index: index
+                                    index: index,
+                                    expectedSequence: expectedSequence
                                 }),
                                 cache: 'no-store'
                             }
@@ -2159,6 +2160,10 @@ usort(
 
                     const data =
                         await response.json();
+
+                    if (response.status === 409) {
+                        await loadAdminQueue();
+                    }
 
                     if (!data.success) {
                         throw new Error(

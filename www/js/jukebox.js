@@ -515,6 +515,26 @@ async function playSequence(sequence) {
             // Refresh the queue immediately.
             loadQueue();
 
+            if (data.startQueue === true) {
+                // FPP is idle/background and older selections are waiting.
+                // Request the head, never play this newly queued item first.
+                clearInterval(statusTimer);
+                currentSequence = null;
+                playbackStarted = false;
+                playbackStartTime = null;
+                await handlePlaybackFinished();
+                return;
+            }
+
+            if (!alreadyPlaying) {
+                // The server queued this on behalf of another tablet.
+                // Do not leave the unplayed selection in Now Playing state.
+                currentSequence = null;
+                playbackStarted = false;
+                playbackStartTime = null;
+                updateSelectionNowPlaying();
+            }
+
             /*
              * Keep the existing Now Playing
              * sequence exactly as it is.
@@ -1929,7 +1949,7 @@ function updateQueueAvailability(queueFull) {
     // If the queue isn't full, selections
     // are always allowed.
 
-    if (!queueFull) {
+    if (!queueEnabled || !queueFull) {
         buttons.forEach(
             function (button) {
                 button.disabled = false;
@@ -1943,10 +1963,7 @@ function updateQueueAvailability(queueFull) {
         return
     }
 
-    // Queue is full.
-    if (!currentSequence) {
-        return;
-    }
+    // Queue is full, including the brief idle interval between songs.
 
     buttons.forEach(
         function (button) {

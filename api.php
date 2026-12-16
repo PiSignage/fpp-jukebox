@@ -741,6 +741,10 @@ function jukeboxPlay()
         $insert = $contentType === 'video' ||
             ($hasBackground && $backgroundType === 'playlist');
 
+        if (!empty($config['queueEnabled']) && $queue === null) {
+            return jukeboxError('Unable to read the jukebox queue.');
+        }
+
         $playbackState = null;
         if (!empty($config['queueEnabled']) || $insert) {
             $playbackState = jukeboxPlaybackState();
@@ -749,8 +753,10 @@ function jukeboxPlay()
             }
         }
 
-        // Queue selected sequence if a guest item is already playing.
-        if (!empty($config['queueEnabled']) && $playbackState === 'guest') {
+        // Waiting entries take priority even if FPP has just returned to
+        // idle/background. Do not let a new selection jump the FIFO queue.
+        if (!empty($config['queueEnabled']) &&
+            ($playbackState === 'guest' || !empty($queue))) {
             $queueLimit =
                 max(
                     1,
@@ -807,6 +813,7 @@ function jukeboxPlay()
             return json(array(
                 'success' => true,
                 'queued' => true,
+                'startQueue' => $playbackState !== 'guest',
                 'position' => count($queue),
                 'queueLength' => count($queue),
                 'queueLimit' => $queueLimit,
@@ -1470,43 +1477,65 @@ function jukeboxLoadQueue()
         return array();
     }
 
-    $contents =
-        file_get_contents(
-            JUKEBOX_QUEUE_FILE
-        );
-
+    $contents = @file_get_contents(JUKEBOX_QUEUE_FILE);
     if ($contents === false) {
-        return array();
+        return null;
     }
 
-    $queue =
-        json_decode(
-            $contents,
-            true
-        );
+    // Decode without associative arrays first: a JSON object is not a queue.
+    $decoded = json_decode($contents);
+    if (!is_array($decoded)) {
+        return null;
+    }
 
-    if (!is_array($queue)) {
-        return array();
+    $queue = json_decode($contents, true);
+    if (!is_array($queue) || !array_is_list($queue)) {
+        return null;
     }
 
     return $queue;
 }
 
 /*
- * --------------------------------------------------------------------------
- * Save queue
- * --------------------------------------------------------------------------
+ * Save to a sibling temporary file, then replace the queue atomically.
+ * A failed encode/write must not truncate an existing waiting list.
  */
 function jukeboxSaveQueue($queue)
 {
-    return file_put_contents(
-        JUKEBOX_QUEUE_FILE,
-        json_encode(
-            $queue,
-            JSON_PRETTY_PRINT |
-                JSON_UNESCAPED_SLASHES
-        )
-    ) !== false;
+    $encoded = json_encode(array_values($queue),
+        JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if ($encoded === false) {
+        return false;
+    }
+
+    $temporary = @tempnam(dirname(JUKEBOX_QUEUE_FILE), '.jukebox-queue-');
+    if ($temporary === false) {
+        return false;
+    }
+
+    try {
+        if (realpath(dirname($temporary)) !== realpath(dirname(JUKEBOX_QUEUE_FILE))) {
+            return false;
+        }
+        if (@file_put_contents($temporary, $encoded) !== strlen($encoded)) {
+            return false;
+        }
+
+        // Match ordinary file creation permissions on the initial save,
+        // and preserve the existing queue's mode on subsequent updates.
+        $mode = is_file(JUKEBOX_QUEUE_FILE)
+            ? @fileperms(JUKEBOX_QUEUE_FILE)
+            : (0666 & ~umask());
+        if ($mode !== false) {
+            @chmod($temporary, $mode & 0777);
+        }
+
+        return @rename($temporary, JUKEBOX_QUEUE_FILE);
+    } finally {
+        if (is_file($temporary)) {
+            @unlink($temporary);
+        }
+    }
 }
 
 /*
@@ -1576,6 +1605,20 @@ function jukeboxPlayNextQueued()
         }
 
         $queue = jukeboxLoadQueue();
+        if ($queue === null) {
+            return jukeboxError('Unable to read the jukebox queue.');
+        }
+
+        if (empty($config['queueEnabled'])) {
+            // A delayed tablet request must not play a disabled queue.
+            return json(array(
+                'success' => true,
+                'queued' => false,
+                'queueEnabled' => false,
+                'queueLength' => count($queue),
+                'message' => 'Queue is disabled.'
+            ));
+        }
 
         // Nothing waiting.
         if (empty($queue)) {
@@ -1608,9 +1651,24 @@ function jukeboxPlayNextQueued()
             return jukeboxDiscardUnavailableQueue($config);
         }
 
+        if (empty($config['queueEnabled'])) {
+            return json(array(
+                'success' => true,
+                'queued' => false,
+                'queueEnabled' => false,
+                'queueLength' => count($queue),
+                'message' => 'Queue is disabled.'
+            ));
+        }
+
         // Reject an invalid stored filename without losing the queue entry.
         if (!jukeboxIsValidContentFilename($queue[0]['sequence'] ?? null)) {
             return jukeboxError('Invalid queued sequence filename.');
+        }
+
+        if (!is_string($queue[0]['title'] ?? null) ||
+            !is_string($queue[0]['artwork'] ?? null)) {
+            return jukeboxError('Invalid queued selection details.');
         }
 
         // Get the first item in the queue.
@@ -1702,6 +1760,9 @@ function jukeboxPlayNextQueued()
 function jukeboxGetQueue()
 {
     $queue = jukeboxLoadQueue();
+    if ($queue === null) {
+        return jukeboxError('Unable to read the jukebox queue.');
+    }
 
     $config = jukeboxLoadConfig();
 
@@ -1731,10 +1792,17 @@ function jukeboxRemoveQueueItem()
             true
         );
 
-    $index =
-        isset($input['index'])
-        ? (int) $input['index']
-        : -1;
+    // Only a JSON integer is a valid position; do not coerce strings,
+    // floats, booleans or arrays to index zero.
+    $index = $input['index'] ?? null;
+    if (!is_int($index) || $index < 0) {
+        return jukeboxError('Invalid queue item index.');
+    }
+
+    $expectedSequence = $input['expectedSequence'] ?? null;
+    if ($expectedSequence !== null && !is_string($expectedSequence)) {
+        return jukeboxError('Invalid expected queue item.');
+    }
 
     // Acquire lock before loading the queue.
     $playbackLock = jukeboxAcquirePlaybackLock();
@@ -1747,6 +1815,9 @@ function jukeboxRemoveQueueItem()
 
     try {
         $queue = jukeboxLoadQueue();
+        if ($queue === null) {
+            return jukeboxError('Unable to read the jukebox queue.');
+        }
 
         // Make sure the requested item exists.
         if (
@@ -1756,6 +1827,11 @@ function jukeboxRemoveQueueItem()
             return jukeboxError(
                 'Queue item not found.'
             );
+        }
+
+        if ($expectedSequence !== null &&
+            ($queue[$index]['sequence'] ?? null) !== $expectedSequence) {
+            return jukeboxError('The queue has changed. Please refresh and try again.', 409);
         }
 
         // Remove the item.
@@ -1878,11 +1954,15 @@ function jukeboxClearQueueApi()
         if ($onlyIfUnavailable) {
             $config = jukeboxLoadConfig();
             if (!empty($config['enabled']) && jukeboxIsWithinSchedule($config)) {
+                $queue = jukeboxLoadQueue();
+                if ($queue === null) {
+                    return jukeboxError('Unable to read the jukebox queue.');
+                }
                 return json(array(
                     'success' => true,
                     'cleared' => false,
                     'available' => true,
-                    'queueLength' => count(jukeboxLoadQueue())
+                    'queueLength' => count($queue)
                 ));
             }
         }

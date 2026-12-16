@@ -34,6 +34,9 @@ final class ApiSandbox
             // Verification delays are deterministic in the test-only copy.
             $adapted = preg_replace('/\bmicrotime\s*\(true\)/', 'jukeboxTestMonotonicTime()', $adapted);
             $adapted = preg_replace('/\busleep\s*\(/', 'jukeboxTestUsleep(', $adapted);
+            // Fault injection for queue replacement; the normal path still uses rename().
+            $adapted = str_replace('@rename($temporary, JUKEBOX_QUEUE_FILE)',
+                '@jukeboxTestQueueRename($temporary, JUKEBOX_QUEUE_FILE)', $adapted);
             file_put_contents($this->root . '/media/plugins/fpp-jukebox/api.php', $adapted);
             if (!copy(__DIR__ . '/../../config/config.php',
                 $this->root . '/media/plugins/fpp-jukebox/config/config.php')) {
@@ -72,6 +75,28 @@ final class ApiSandbox
     public function queue(array $queue): void
     {
         $this->writeJson('media/config/plugin.fpp-jukebox-queue', $queue);
+    }
+
+    public function rawQueue(string $contents): void
+    {
+        if (file_put_contents($this->root . '/media/config/plugin.fpp-jukebox-queue', $contents, LOCK_EX) === false) {
+            throw new RuntimeException('Unable to write raw queue fixture');
+        }
+    }
+
+    public function readRawQueue(): string
+    {
+        return file_get_contents($this->root . '/media/config/plugin.fpp-jukebox-queue');
+    }
+
+    public function failQueueRename(bool $fail): void
+    {
+        $path = $this->root . '/fail-queue-rename';
+        if ($fail) {
+            file_put_contents($path, '1');
+        } elseif (is_file($path)) {
+            unlink($path);
+        }
     }
 
     public function scriptFpp(array $steps): void

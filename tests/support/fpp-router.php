@@ -35,6 +35,12 @@ if (isset($expected['clock'])) {
         (string) (new DateTimeImmutable($expected['clock']))->getTimestamp(), LOCK_EX);
 }
 
+// Simulate an admin saving settings while an FPP call is in flight.
+if (isset($expected['config'])) {
+    file_put_contents($root . '/media/config/plugin.fpp-jukebox.json',
+        json_encode($expected['config'], JSON_THROW_ON_ERROR), LOCK_EX);
+}
+
 http_response_code($expected['status'] ?? 200);
 echo array_key_exists('raw', $expected)
     ? $expected['raw']

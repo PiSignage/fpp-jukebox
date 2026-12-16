@@ -246,3 +246,37 @@ behaviour; real-device testing remains important for that edge case.
 If Composer's default five-minute script limit is reached, use
 `composer run-script --timeout=0 test` or run PHPUnit directly
 (`vendor\\bin\\phpunit.bat` on Windows).
+
+## Stage 5.1 queue integrity
+
+`QueueIntegrityTest.php` covers queue limits (including minimum one),
+duplicate policy, exact FIFO positions, removal, idempotent clear,
+invalid indexes, stale admin removal, a disabled queue, and corrupted
+queue data. A waiting queue takes priority even when FPP is briefly idle
+or playing background content; a newly accepted selection returns
+`startQueue: true` so the touchscreen requests the oldest waiting item.
+A full queue still rejects new entries in that interval.
+
+Queue-next rechecks queue enablement after the FPP status request.
+Disabling queueing preserves waiting entries, but prevents them from
+starting; an administrator can clear them explicitly. Closing the jukebox
+or its schedule still discards waiting entries as before.
+
+Admin removal accepts a nonnegative JSON integer index and optionally
+`expectedSequence`. A changed item at the position returns HTTP 409
+without removing the wrong song. The admin page sends the expected ID
+and refreshes the list after a conflict.
+
+Queue reads reject invalid JSON and non-list roots rather than silently
+overwriting them. Explicit admin clear can reset corrupted data. Queue
+writes use a same-directory temporary file and rename, with test-only
+fault injection to check that a failed replacement preserves the
+original bytes. A malformed waiting entry is retained on playback error.
+Filesystem-specific atomic replacement behaviour must still be checked
+on the target device.
+
+`queue-integrity.test.cjs` covers the idle-gap FIFO handoff, remote guest
+selection detection, preserving active Now Playing state, and queue-full
+button feedback. As before, a permanently failing waiting item may require
+admin removal; there is no automatic unbounded retry of rejected commands.
+Concurrent HTTP requests and full multi-tablet recovery are later stages.

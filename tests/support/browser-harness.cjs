@@ -53,7 +53,7 @@ function createFakeClock(start = Date.parse('2026-12-15T18:00:00Z')) {
     };
 }
 
-async function createBrowserHarness({ elements = {}, start } = {}) {
+async function createBrowserHarness({ elements = {}, start, songButtons = [] } = {}) {
     const clock = createFakeClock(start);
     const requests = [];
     const responses = [];
@@ -76,7 +76,7 @@ async function createBrowserHarness({ elements = {}, start } = {}) {
         querySelectorAll: selector => selector === '.jukebox-screen'
             ? ['selectionScreen', 'playingScreen', 'disabledScreen', 'lockoutScreen', 'loadingScreen']
                 .map(id => elements[id]).filter(Boolean)
-            : [],
+            : selector === '.jukebox-sequence' ? songButtons : [],
         addEventListener: (event, fn) => listeners.set(event, fn),
     };
 
