@@ -1,0 +1,10 @@
+{
+    "name": "fpp-jukebox-tests",
+    "private": true,
+    "scripts": {
+        "test": "node --test tests/js/*.test.cjs"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}

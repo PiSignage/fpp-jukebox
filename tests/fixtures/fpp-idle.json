@@ -1,0 +1,8 @@
+{
+    "status": 0,
+    "status_name": "idle",
+    "current_playlist": {"playlist": "", "type": ""},
+    "current_sequence": "",
+    "current_song": "",
+    "media_playing": false
+}

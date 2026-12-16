@@ -2,6 +2,9 @@ const API_BASE = '/api/plugin/fpp-jukebox';
 const placeholderArtwork = '/api/file/images/placeholder.jpg';
 
 let sharedStatusRequest = null;
+let playbackRevision = 0;
+let queueRequestRevision = 0;
+let queueAppliedRevision = 0;
 let lockoutSeconds = 30;
 
 let statusTimer = null;
@@ -18,6 +21,8 @@ let lockoutRemaining = 0;
 let sharedLockoutTimer = null;
 let sharedLockoutCheckRunning = false;
 let jukeboxWasAvailable = null;
+let queueClearedWhileUnavailable = false;
+let queueClearInProgress = false;
 let queueMessageTimer = null;
 
 let currentSequence = null;
@@ -29,6 +34,9 @@ let lockoutActive = false;
 let playbackStartTime = null;
 const PLAYBACK_START_TIMEOUT = 10000;
 let playingFromQueue = false;
+let selectionRequestRunning = false;
+let queueRetryTimer = null;
+const QUEUE_RETRY_DELAY = 5000;
 
 let statusFailureCount = 0;
 const MAX_STATUS_FAILURES = 3;
@@ -78,7 +86,7 @@ async function getJukeboxStatus() {
         return sharedStatusRequest;
     }
 
-    sharedStatusRequest = (async () => {
+    const request = (async () => {
         const response = await fetch(
             API_BASE + '/status',
             {
@@ -95,20 +103,29 @@ async function getJukeboxStatus() {
 
         const data = await response.json();
 
-        if (!data.success) {
+        if (!data.success || typeof data.playing !== 'boolean') {
             throw new Error(
                 data.message || 'Invalid status response.'
             );
         }
 
+        // A local playback command may have completed since this poll began.
+        // Never apply a status snapshot from before that command.
+        if (sharedStatusRequest !== request) {
+            return getJukeboxStatus();
+        }
+        syncQueueSetting(data);
         return data;
 
     })();
+    sharedStatusRequest = request;
 
     try {
-        return await sharedStatusRequest;
+        return await request;
     } finally {
-        sharedStatusRequest = null;
+        if (sharedStatusRequest === request) {
+            sharedStatusRequest = null;
+        }
     }
 }
 
@@ -121,11 +138,11 @@ async function initialise() {
         } else {
             await loadSequences();
             showSelectionScreen();
-            // Watch for songs started by another tablet.
-            startSharedPlaybackMonitor();
-            // Synchronise the shared lockout.
-            startSharedLockoutMonitor();
         }
+
+        // Keep these monitors alive when the jukebox reopens later.
+        startSharedPlaybackMonitor();
+        startSharedLockoutMonitor();
 
         // Start availability and connection monitoring.
         startAvailabilityMonitor();
@@ -363,8 +380,33 @@ function renderSequences(sequences) {
     );
 }
 
+// Discard status requests issued before a newly accepted playback command.
+function invalidatePlaybackStatus() {
+    playbackRevision++;
+    sharedStatusRequest = null;
+}
+
 // Play sequence
 async function playSequence(sequence) {
+    // A rapid second tap on this tablet must not overwrite the local
+    // pending selection or issue another playback request.
+    if (selectionRequestRunning) {
+        return;
+    }
+    selectionRequestRunning = true;
+    try {
+        await submitPlaySequence(sequence);
+    } finally {
+        selectionRequestRunning = false;
+    }
+}
+
+async function submitPlaySequence(sequence) {
+    if (jukeboxWasAvailable === false) {
+        showError('The jukebox is currently unavailable.');
+        return;
+    }
+
     // Prevent selections while disconnected.
     if (!jukeboxConnected) {
         showError(
@@ -506,6 +548,26 @@ async function playSequence(sequence) {
             // Refresh the queue immediately.
             loadQueue();
 
+            if (data.startQueue === true) {
+                // FPP is idle/background and older selections are waiting.
+                // Request the head, never play this newly queued item first.
+                clearInterval(statusTimer);
+                currentSequence = null;
+                playbackStarted = false;
+                playbackStartTime = null;
+                await handlePlaybackFinished();
+                return;
+            }
+
+            if (!alreadyPlaying) {
+                // The server queued this on behalf of another tablet.
+                // Do not leave the unplayed selection in Now Playing state.
+                currentSequence = null;
+                playbackStarted = false;
+                playbackStartTime = null;
+                updateSelectionNowPlaying();
+            }
+
             /*
              * Keep the existing Now Playing
              * sequence exactly as it is.
@@ -516,6 +578,8 @@ async function playSequence(sequence) {
              */
             return;
         }
+
+        invalidatePlaybackStatus();
 
         // This was a new sequnce that fpp
         // actually stated
@@ -596,6 +660,23 @@ function monitorPlayback() {
         );
 }
 
+// Use the reported content filename rather than a change of playlist label.
+function jukeboxPlaybackFilename(status) {
+    const filename = status.contentFilename ?? status.playlist;
+    return typeof filename === 'string' ? filename.split('/').pop() : '';
+}
+
+function jukeboxPlaybackMatchesSelection(status, selection) {
+    if (!status.playing || status.backgroundPlaying === true || !selection?.id) {
+        return false;
+    }
+
+    const filename = jukeboxPlaybackFilename(status);
+    const normalise = value => value.replace(/\.fseq$/i, '');
+    return filename !== '' &&
+        normalise(filename) === normalise(String(selection.id));
+}
+
 // Check playback status
 async function checkPlaybackStatus() {
     // Prevent overlapping API requests.
@@ -610,9 +691,15 @@ async function checkPlaybackStatus() {
     }
 
     playbackStatusCheckRunning = true;
+    const revision = playbackRevision;
 
     try {
         const data = await getJukeboxStatus();
+
+        // A newer local selection owns the monitor now.
+        if (revision !== playbackRevision) {
+            return;
+        }
 
         // Status request succeeded
         statusFailureCount = 0;
@@ -630,22 +717,18 @@ async function checkPlaybackStatus() {
                 clearInterval(
                     statusTimer
                 );
-                await handlePlaybackFinished();
+                await handlePlaybackFinished(data);
                 return;
             }
         }
 
         // We are waiting for the jukebox song to take over.
         if (!playbackStarted) {
-            /*
-             * The playlist has changed from whatever was
-             * playing before the jukebox song started.
-             *
-             * Therefore the jukebox song has now taken over.
-             */
+            // A different playlist is not sufficient evidence that the
+            // requested guest selection actually started.
             if (
-                currentPlaylist !== null &&
-                data.playlist !== currentPlaylist
+                jukeboxPlaybackMatchesSelection(data, currentSequence) &&
+                (!data.statusName || data.statusName === 'playing')
             ) {
                 console.log(
                     'Jukebox sequence has taken over:',
@@ -706,7 +789,7 @@ async function checkPlaybackStatus() {
                     */
                     currentSequence = null;
 
-                    await handlePlaybackFinished();
+                    await handlePlaybackFinished(data);
 
                     return;
                 }
@@ -738,7 +821,7 @@ async function checkPlaybackStatus() {
          * or another playlist has taken over.
          */
         if (
-            data.playlist !== currentPlaylist
+            !jukeboxPlaybackMatchesSelection(data, currentSequence)
         ) {
             console.log(
                 'Jukebox sequence finished.'
@@ -758,7 +841,7 @@ async function checkPlaybackStatus() {
                 statusTimer
             );
 
-            await handlePlaybackFinished();
+            await handlePlaybackFinished(data);
 
             return;
         }
@@ -814,8 +897,23 @@ async function checkPlaybackStatus() {
     }
 }
 
+// Retry only temporary status failures, not a permanently rejected file.
+function scheduleQueueRetry() {
+    clearTimeout(queueRetryTimer);
+    queueRetryTimer = setTimeout(async function () {
+        queueRetryTimer = null;
+        if (currentSequence !== null || jukeboxWasAvailable === false) {
+            return;
+        }
+        await handlePlaybackFinished();
+    }, QUEUE_RETRY_DELAY);
+}
+
 // Playback finished
-async function handlePlaybackFinished() {
+async function handlePlaybackFinished(status) {
+    clearTimeout(queueRetryTimer);
+    queueRetryTimer = null;
+    let retryQueue = false;
     console.log(
         'Jukebox sequence finished.'
     );
@@ -823,6 +921,11 @@ async function handlePlaybackFinished() {
     playbackStarted = false;
     playbackStartTime = null;
     updateSongProgress(null);
+
+    if (status?.available === false) {
+        await finishUnavailablePlayback(status);
+        return;
+    }
 
     // If queueing is enabled, try to start
     // the next queued sequence.
@@ -854,7 +957,14 @@ async function handlePlaybackFinished() {
                     }
                 );
 
+            retryQueue = response.status === 503;
             const data = await response.json();
+
+            // The window may have ended while this request was in flight.
+            if (data.success && data.available === false) {
+                await finishUnavailablePlayback(data, true);
+                return;
+            }
 
             // A queued sequence was started
             if (
@@ -865,6 +975,8 @@ async function handlePlaybackFinished() {
                     'Started queued sequence:',
                     data.title
                 );
+
+                invalidatePlaybackStatus();
 
                 // Update Most Popular badge
                 refreshMostPopularBadge();
@@ -912,14 +1024,26 @@ async function handlePlaybackFinished() {
      * the actual FPP playback before hiding Now Playing.
      */
     try {
-        const playbackState =
+        let playbackState =
             await detectInitialPlayback();
+
+        if (playbackState.availability?.available === false &&
+            playbackState.type !== 'jukebox') {
+            await finishUnavailablePlayback(playbackState.availability);
+            return;
+        }
 
         if (playbackState.type === 'idle') {
             // The other table may still be starting the next song.
             await new Promise(resolve => setTimeout(resolve, 1000));
 
             playbackState = await detectInitialPlayback();
+        }
+
+        if (playbackState.availability?.available === false &&
+            playbackState.type !== 'jukebox') {
+            await finishUnavailablePlayback(playbackState.availability);
+            return;
         }
 
         if (playbackState.type === 'jukebox') {
@@ -962,6 +1086,13 @@ async function handlePlaybackFinished() {
      */
     playingFromQueue = false;
 
+    // The backend preserved the queue on an unavailable FPP status.
+    // Retry after the recovery check, unless another guest item took over.
+    if (retryQueue) {
+        currentSequence = null;
+        scheduleQueueRetry();
+    }
+
     // Lockout is still active
     if (lockoutRemaining > 0) {
         showLockoutScreen(
@@ -972,7 +1103,29 @@ async function handlePlaybackFinished() {
 
     // Lockout has already expired.
     // Return directly to the selection screen
-    finishLockout();
+    await finishLockout(status);
+}
+
+async function finishUnavailablePlayback(status, queueAlreadyCleared = false) {
+    clearTimeout(queueRetryTimer);
+    queueRetryTimer = null;
+    clearInterval(statusTimer);
+    currentSequence = null;
+    currentPlaylist = null;
+    playbackStarted = false;
+    playbackStartTime = null;
+    playingFromQueue = false;
+    jukeboxWasAvailable = false;
+
+    updateSongProgress(null);
+    updateDisabledScreen(status);
+    showDisabledScreen();
+
+    if (queueAlreadyCleared) {
+        queueClearedWhileUnavailable = true;
+    } else if (!queueClearedWhileUnavailable) {
+        await clearQueueOnUnavailable();
+    }
 }
 
 // Get the shared lockout from the FPP server.
@@ -1022,7 +1175,7 @@ async function syncSharedLockout() {
                     'Shared lockout expired. Returning to selection.'
                 );
 
-                await finishLockout();
+                await finishLockout(data);
             }
         }
 
@@ -1057,11 +1210,23 @@ function startSharedLockoutMonitor() {
 }
 
 // Finish lockout
-async function finishLockout() {
+async function finishLockout(status) {
     lockoutActive = false;
 
-    if (!playbackStarted) {
+    if (!playbackStarted && playbackStartTime === null) {
         currentSequence = null;
+    }
+
+    if (status?.available === false) {
+        jukeboxWasAvailable = false;
+        updateDisabledScreen(status);
+        handleJukeboxUnavailable();
+        return;
+    }
+
+    if (jukeboxWasAvailable === false) {
+        handleJukeboxUnavailable();
+        return;
     }
 
     /*
@@ -1082,6 +1247,10 @@ async function finishLockout() {
 
 // Screens
 function showSelectionScreen() {
+    if (jukeboxWasAvailable === false && currentSequence === null) {
+        showDisabledScreen();
+        return;
+    }
     updateSelectionNowPlaying();
 
     showScreen(
@@ -1522,37 +1691,7 @@ function scheduleAvailabilityCheck(delay) {
 
 async function checkAvailability() {
     try {
-        const response =
-            await fetch(
-                API_BASE + '/status',
-                {
-                    cache: 'no-store',
-                    signal: AbortSignal.timeout(5000)
-                }
-            );
-
-        if (!response.ok) {
-            jukeboxConnectionFailure();
-
-            console.warn(
-                'Availability check failed:',
-                response.status
-            );
-
-            return;
-        }
-
-        const data =
-            await response.json();
-
-        if (!data.success) {
-            jukeboxConnectionFailure();
-
-            console.warn(
-                'Invalid jukebox status response.'
-            );
-            return;
-        }
+        const data = await getJukeboxStatus();
 
         // Valid response received.
         jukeboxConnectionSuccess();
@@ -1562,34 +1701,24 @@ async function checkAvailability() {
             data.available
         );
 
-        /*
-        * Jukebox has just changed from
-        * available -> unavailable.
-        *
-        * Clear any songs that are still waiting
-        * in the queue, but do not stop the
-        * currently playing sequence.
-        */
-        if (
-            jukeboxWasAvailable === true &&
-            !data.available
-        ) {
-            await clearQueueOnUnavailable();
-        }
-
-        // Remember the current availability
-        // for the next check.
+        // Remember availability before asynchronous queue work.
         jukeboxWasAvailable = data.available;
 
-        // Jukebox is unavailable.
-        if (!data.available) {
+        if (data.available === false) {
+            // Also handle a tablet that first connects after closing; retry a
+            // failed clear on subsequent polls without stopping active media.
             updateDisabledScreen(data);
             handleJukeboxUnavailable();
+            updateQueueAvailability(isQueueFull);
+            if (!queueClearedWhileUnavailable) {
+                await clearQueueOnUnavailable();
+            }
             return;
         }
 
-        // Jukebox is available.
-        handleJukeboxAvailable();
+        queueClearedWhileUnavailable = false;
+        await handleJukeboxAvailable();
+        updateQueueAvailability(isQueueFull);
     } catch (error) {
         jukeboxConnectionFailure();
 
@@ -1670,6 +1799,28 @@ async function handleJukeboxAvailable() {
 /* ==========================================================================
    Load Queue
    ========================================================================== */
+// Queue settings are shared by all tablets, not fixed at page load.
+function syncQueueSetting(status) {
+    if (typeof status.queueEnabled !== 'boolean' ||
+        queueEnabled === status.queueEnabled) {
+        return;
+    }
+
+    queueEnabled = status.queueEnabled;
+    queueAppliedRevision = ++queueRequestRevision;
+    clearInterval(queueTimer);
+    queueTimer = null;
+    hideQueue();
+    updateQueueAvailability(false);
+
+    if (!queueEnabled) {
+        closeQueueModal();
+    } else if (document.getElementById('selectionScreen')?.classList.contains('active')) {
+        loadQueue();
+        queueTimer = setInterval(loadQueue, 1000);
+    }
+}
+
 async function loadQueue() {
     if (!queueEnabled) {
         return;
@@ -1703,6 +1854,7 @@ async function loadQueue() {
         return;
     }
 
+    const revision = ++queueRequestRevision;
     try {
 
         const response =
@@ -1720,9 +1872,11 @@ async function loadQueue() {
         const data =
             await response.json();
 
-        if (!data.success) {
+        if (!data.success || !queueEnabled || revision < queueAppliedRevision) {
             return;
         }
+
+        queueAppliedRevision = revision;
 
         const queue =
             data.queue || [];
@@ -1821,7 +1975,7 @@ function updateQueueAvailability(queueFull) {
         );
 
     // Connection lost: disable all song selections.
-    if (!jukeboxConnected) {
+    if (!jukeboxConnected || jukeboxWasAvailable === false) {
         buttons.forEach(function (button) {
             button.disabled = true;
             button.classList.add('queue-full');
@@ -1833,7 +1987,7 @@ function updateQueueAvailability(queueFull) {
     // If the queue isn't full, selections
     // are always allowed.
 
-    if (!queueFull) {
+    if (!queueEnabled || !queueFull) {
         buttons.forEach(
             function (button) {
                 button.disabled = false;
@@ -1847,10 +2001,7 @@ function updateQueueAvailability(queueFull) {
         return
     }
 
-    // Queue is full.
-    if (!currentSequence) {
-        return;
-    }
+    // Queue is full, including the brief idle interval between songs.
 
     buttons.forEach(
         function (button) {
@@ -1911,43 +2062,42 @@ function showQueueAddedMessage(
 }
 
 async function clearQueueOnUnavailable() {
+    if (queueClearInProgress || queueClearedWhileUnavailable) {
+        return;
+    }
+
+    queueClearInProgress = true;
     try {
-        const response =
-            await fetch(
-                API_BASE + '/queue/clear',
-                {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type':
-                            'application/json'
-                    },
-                    cache: 'no-store'
-                }
-            );
+        const response = await fetch(
+            API_BASE + '/queue/clear',
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ onlyIfUnavailable: true }),
+                cache: 'no-store'
+            }
+        );
 
-        const data =
-            await response.json();
-
-        if (!data.success) {
-            console.warn(
-                'Unable to clear queue when jukebox became unavailable.'
-            );
-
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            console.warn('Unable to clear queue when jukebox became unavailable.');
             return;
         }
 
-        console.log(
-            'Jukebox unavailable - queue cleared.'
-        );
+        // FPP may have reopened since the original availability check.
+        if (data.cleared === false) {
+            return;
+        }
 
-        // Refresh the touchscreen queue display.
+        if (jukeboxWasAvailable === false) {
+            queueClearedWhileUnavailable = true;
+        }
+        // Refresh touchscreen queue display.
         loadQueue();
-
     } catch (error) {
-        console.error(
-            'Unable to clear queue:',
-            error
-        );
+        console.error('Unable to clear queue:', error);
+    } finally {
+        queueClearInProgress = false;
     }
 }
 
@@ -2030,6 +2180,7 @@ async function detectInitialPlayback() {
 
         if (
             !statusData.success ||
+            typeof statusData.playing !== 'boolean' ||
             !configData.success ||
             !sequencesData.success
         ) {
@@ -2038,91 +2189,49 @@ async function detectInitialPlayback() {
             );
         }
 
-        // Nothing is currently playing.
-        if (
-            !statusData.playing ||
-            !statusData.playlist
-        ) {
+        // Use the same background classification as the server's queue
+        // logic, including standalone video playback. Older APIs may not
+        // supply the flag, so retain their sequence/playlist comparison.
+        const currentPlaylist = statusData.playlist;
+        const currentFilename = jukeboxPlaybackFilename(statusData);
+        const backgroundType = configData.config.backgroundType || 'sequence';
+        const backgroundItem = configData.config.backgroundSequence || '';
 
-            console.log(
-                'Initial playback: idle'
-            );
+        let backgroundPlaying = statusData.backgroundPlaying === true;
+        if (
+            typeof statusData.backgroundPlaying !== 'boolean' &&
+            statusData.playing &&
+            typeof currentPlaylist === 'string' &&
+            backgroundItem
+        ) {
+            if (backgroundType === 'playlist' || backgroundType === 'video') {
+                backgroundPlaying = currentPlaylist === backgroundItem;
+            } else if (backgroundType === 'sequence') {
+                backgroundPlaying =
+                    currentPlaylist.replace(/\.fseq$/i, '') ===
+                    backgroundItem.replace(/\.fseq$/i, '');
+            }
+        }
+
+        if (statusData.playing && backgroundPlaying) {
+            console.log('Initial playback: background', currentPlaylist);
 
             return {
-                type: 'idle',
-                playlist: null,
+                type: 'background',
+                availability: statusData,
+                playlist: currentPlaylist || null,
                 sequence: null
             };
         }
 
-        // Current item reported by FPP.
-        const currentPlaylist = statusData.playlist;
-
-        // Configured background.
-        const backgroundType =
-            configData.config.backgroundType || 'sequence';
-
-        const backgroundItem =
-            configData.config
-                .backgroundSequence ||
-            '';
-
-        /*
-         * Determine whether FPP is currently
-         * playing the configured background.
-         */
-        let backgroundPlaying = false;
-
-        /*
-         * Background playlist.
-         *
-         * FPP reports the playlist name directly,
-         * so compare it without modifying it.
-         */
-        if (
-            backgroundType === 'playlist' &&
-            backgroundItem
-        ) {
-            backgroundPlaying =
-                currentPlaylist === backgroundItem;
-        }
-
-        /*
-         * Background sequence.
-         *
-         * FPP may report the sequence with or
-         * without the .fseq extension.
-         */
-        if (
-            backgroundType === 'sequence' &&
-            backgroundItem
-        ) {
-            const normalisedCurrent =
-                currentPlaylist.replace(
-                    /\.fseq$/i,
-                    ''
-                );
-
-            const normalisedBackground =
-                backgroundItem.replace(
-                    /\.fseq$/i,
-                    ''
-                );
-
-            backgroundPlaying =
-                normalisedCurrent === normalisedBackground;
-        }
-
-        // Background is playing
-        if (backgroundPlaying) {
-            console.log(
-                'Initial playback: background',
-                statusData.playlist
-            );
+        // Nothing is currently playing.
+        if (!statusData.playing || (!currentPlaylist && !currentFilename)) {
+            console.log('Initial playback: idle');
 
             return {
-                type: 'background',
-                playlist: statusData.playlist,
+                type: 'idle',
+                availability: statusData,
+                playlist: null,
                 sequence: null
             };
         }
@@ -2135,7 +2244,7 @@ async function detectInitialPlayback() {
          * filename.fseq and filename match.
          */
         const normalisedCurrentPlaylist =
-            currentPlaylist.replace(
+            currentFilename.replace(
                 /\.fseq$/i,
                 ''
             );
@@ -2174,6 +2283,7 @@ async function detectInitialPlayback() {
 
             return {
                 type: 'jukebox',
+                availability: statusData,
                 playlist: statusData.playlist,
                 sequence: sequence
             };
@@ -2191,6 +2301,7 @@ async function detectInitialPlayback() {
 
         return {
             type: 'other',
+            availability: statusData,
             playlist: statusData.playlist,
             sequence: null
         };
@@ -2218,7 +2329,9 @@ async function restoreInitialPlayback() {
      */
     if (
         state.type !== 'jukebox' ||
-        !state.sequence
+        !state.sequence ||
+        selectionRequestRunning ||
+        currentSequence !== null
     ) {
         return;
     }
@@ -2284,20 +2397,27 @@ function startSharedPlaybackMonitor() {
             // Don't interfere with playback already
             // being monitored on this tablet.
             if (
+                jukeboxWasAvailable === false ||
                 currentSequence !== null ||
+                selectionRequestRunning ||
                 sharedPlaybackCheckInProgress
             ) {
                 return;
             }
 
             sharedPlaybackCheckInProgress = true;
+            const revision = playbackRevision;
 
             try {
                 const state = await detectInitialPlayback();
 
                 // Another tablet has started a jukebox song.
                 if (
+                    revision === playbackRevision &&
                     currentSequence === null &&
+                    !selectionRequestRunning &&
+                    jukeboxWasAvailable !== false &&
+                    state.availability?.available !== false &&
                     state.type === 'jukebox' &&
                     state.sequence
                 ) {

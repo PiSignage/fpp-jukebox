@@ -1,0 +1,10 @@
+{
+    "status": 1,
+    "status_name": "playing",
+    "current_playlist": {"playlist": "Smoke-Test.fseq", "type": "both", "generated": true},
+    "current_sequence": "Smoke-Test.fseq",
+    "current_song": "Smoke-Test.mp3",
+    "media_playing": true,
+    "milliseconds_elapsed": 1000,
+    "seconds_remaining": "120"
+}

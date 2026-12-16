@@ -1,12 +1,12 @@
 {
     "enabled": true,
-    "jukeboxTitle": "Jukebox",
+    "title": "Jukebox",
     "scheduleEnabled": false,
     "schedules": [
-        [
-            "start": "17:00",
-            "end": "21:00"
-        ]
+        {
+            "start": "18:00",
+            "end": "20:00"
+        }
     ],
     "lockoutSeconds": 30,
     "lockoutStarts": "play",
@@ -18,25 +18,25 @@
     "backgroundSequence": "",
     "clockFormat": "24",
     "showSongProgress": true,
-    "qrcode": [
+    "qrcode": {
         "enabled": false,
         "buttonText": "Support Our Charity",
         "title": "Support Our Charity",
         "url": "",
-        "message": "Scan the QR code with your phone to visit our page.",
-    ],
-    "theme": [
+        "message": "Scan the QR code with your phone to visit our page."
+    },
+    "theme": {
         "preset": "default",
         "background": "#111111",
         "cardBackground": "#222222",
         "panelBackground": "#252525",
         "text": "#ffffff",
         "accent": "#ffffff",
-        "accentText": "#000000",
-    ],
-    "ui": [
+        "accentText": "#000000"
+    },
+    "ui": {
         "hideClock": false,
-        "hideAttractScreen": false,
-    ],
+        "hideAttractScreen": false
+    },
     "sequences": []
 }

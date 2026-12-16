@@ -5,54 +5,14 @@ ini_set('display_startup_errors', '1');
 error_reporting(E_ALL);
 
 require_once 'common.php';
+require_once __DIR__ . '/config/config.php';
 
 $pluginName = "fpp-jukebox";
 
 $configFile = $settings['configDirectory']
     . '/plugin.' . $pluginName . '.json';
 
-$config = array(
-    'enabled' => true,
-    'title' => 'Jukebox',
-    'scheduleEnabled' => false,
-    'schedules' => [
-        [
-            'start' => '18:00',
-            'end' => '20:00'
-        ]
-    ],
-    'lockoutSeconds' => 30,
-    'lockoutStarts' => 'play',
-    'queueEnabled' => false,
-    'queueLimit' => 5,
-    'allowDuplicateQueueSongs' => false,
-    'contentType' => "sequence",
-    'backgroundType' => "sequence",
-    'backgroundSequence' => "",
-    'clockFormat' => "24",
-    'showSongProgress' => true,
-    'qrcode' => [
-        'enabled' => false,
-        'buttonText' => 'Support Our Charity',
-        'title' => 'Support Our Charity',
-        'url' => '',
-        'message' => 'Scan the QR code with your phone to visit our page.',
-    ],
-    'theme' => [
-        'preset' => 'default',
-        'background' => '#111111',
-        'cardBackground' => '#222222',
-        'panelBackground' => '#252525',
-        'text' => '#ffffff',
-        'accent' => '#ffffff',
-        'accentText' => '#000000',
-    ],
-    "ui" => [
-        "hideClock" => false,
-        "hideAttractScreen" => false,
-    ],
-    'sequences' => array(),
-);
+$config = jukeboxReadConfig($configFile);
 
 $themePresets = [
     'default' => [
@@ -112,21 +72,6 @@ function validateThemeColour($value, $default)
     return $default;
 }
 
-if (file_exists($configFile)) {
-
-    $saved = json_decode(
-        file_get_contents($configFile),
-        true
-    );
-
-    if (is_array($saved)) {
-        $config = array_replace_recursive(
-            $config,
-            $saved
-        );
-    }
-}
-
 $contentType =
     $config['contentType']
     ?? 'sequence';
@@ -152,66 +97,11 @@ if (
     isset($_POST['saveJukebox'])
 ) {
 
-    // Build schedules
-    $schedules = array();
-
-    $scheduleStarts =
-        $_POST['scheduleStart'] ?? array();
-
-    $scheduleEnds =
-        $_POST['scheduleEnd'] ?? array();
-
-    foreach (
-        $scheduleStarts as $index => $start
-    ) {
-        $start = trim($start);
-        $end = trim(
-            $scheduleEnds[$index] ?? ''
-        );
-
-        // Ignore incomplete rows.
-        if ($start === '' || $end === '') {
-            continue;
-        }
-
-        // Basic time validation.
-        $startValid =
-            preg_match(
-                '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
-                $start
-            );
-
-        $endValid =
-            preg_match(
-                '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
-                $end
-            );
-
-        if (!$startValid || !$endValid) {
-            continue;
-        }
-
-        $schedules[] = array(
-            'start' => $start,
-            'end' => $end
-        );
-    }
-
-    /*
-     * If scheduling is enabled but no valid
-     * schedules exist, create one default row.
-     */
-
-    if (
-        isset($_POST['scheduleEnabled']) &&
-        empty($schedules)
-    ) {
-
-        $schedules[] = array(
-            'start' => '18:00',
-            'end' => '23:00'
-        );
-    }
+    // Build schedules without creating a default window when none are valid.
+    $schedules = jukeboxSchedulesFromForm(
+        $_POST['scheduleStart'] ?? [],
+        $_POST['scheduleEnd'] ?? []
+    );
 
     // Theme configuration //
     // Selected theme preset
@@ -349,11 +239,8 @@ if (
 
     foreach ($sequences as $index => $sequenceName) {
 
-        $sequenceName = basename(
-            trim($sequenceName)
-        );
-
-        if ($sequenceName === '') {
+        // Preserve the exact filename supplied by the FPP inventory.
+        if (!jukeboxIsValidContentFilename($sequenceName)) {
             continue;
         }
 
@@ -403,18 +290,16 @@ if (
         );
     }
 
-    file_put_contents(
-        $configFile,
-        json_encode(
-            $newConfig,
-            JSON_PRETTY_PRINT |
-                JSON_UNESCAPED_SLASHES
-        )
-    );
+    require_once __DIR__ . '/api.php';
+    $saveResult = jukeboxSaveAdminConfig($configFile, $newConfig);
 
-    $config = $newConfig;
-
-    $savedMessage = 'Jukebox settings saved.';
+    // Reflect the actual saved configuration, including partial disk errors.
+    $config = jukeboxReadConfig($configFile);
+    if ($saveResult['success']) {
+        $savedMessage = $saveResult['message'];
+    } else {
+        $saveError = $saveResult['message'];
+    }
 }
 
 // Get available Jukebox content
@@ -590,7 +475,7 @@ foreach ($fppSequences as $sequence) {
      */
 
     if (is_string($sequence)) {
-        $sequenceName = basename($sequence);
+        $sequenceName = jukeboxFilenameFromPath($sequence);
     } else {
         $sequenceName =
             $sequence['sequence'] ??
@@ -598,12 +483,10 @@ foreach ($fppSequences as $sequence) {
             $sequence['file'] ??
             '';
 
-        $sequenceName = basename(
-            $sequenceName
-        );
+        $sequenceName = jukeboxFilenameFromPath($sequenceName);
     }
 
-    if ($sequenceName === '') {
+    if (!jukeboxIsValidContentFilename($sequenceName)) {
         continue;
     }
 
@@ -847,6 +730,12 @@ usort(
 
     <?php endif; ?>
 
+    <?php if (!empty($saveError)): ?>
+        <div class="alert alert-danger">
+            <?= htmlspecialchars($saveError) ?>
+        </div>
+    <?php endif; ?>
+
     <p class="text-muted">
         Upload your images via <strong>Content Setup → File Manager</strong>, then select them below.
     </p>
@@ -936,17 +825,9 @@ usort(
 
                     <div id="scheduleContainer">
                         <?php
-                        $schedules =
-                            $config['schedules']
-                            ?? array();
-
-                        if (empty($schedules)) {
-                            $schedules[] =
-                                array(
-                                    'start' => '18:00',
-                                    'end' => '23:00'
-                                );
-                        }
+                        $schedules = jukeboxValidScheduleRows(
+                            $config['schedules'] ?? []
+                        );
                         ?>
 
                         <?php foreach (
@@ -966,7 +847,6 @@ usort(
                                         name="scheduleStart[]"
                                         value="<?= htmlspecialchars(
                                                     $schedule['start']
-                                                        ?? '18:00'
                                                 ) ?>">
                                 </div>
 
@@ -981,7 +861,6 @@ usort(
                                         name="scheduleEnd[]"
                                         value="<?= htmlspecialchars(
                                                     $schedule['end']
-                                                        ?? '23:00'
                                                 ) ?>">
                                 </div>
 
@@ -1004,9 +883,9 @@ usort(
                     </button>
 
                     <div class="form-text mt-2">
-                        The jukebox will be available
-                        during any of the configured
-                        time periods.
+                        The jukebox will be available during any configured time period.
+                        When scheduling is enabled and there are no valid time periods,
+                        the jukebox remains closed. Equal start and end times mean all day.
                     </div>
                 </div>
 
@@ -1925,16 +1804,6 @@ usort(
                 button.addEventListener(
                     'click',
                     function() {
-                        const rows =
-                            scheduleContainer.querySelectorAll(
-                                '.schedule-row'
-                            );
-
-                        // Always keep at least one schedule row
-                        if (rows.length <= 1) {
-                            return;
-                        }
-
                         row.remove();
                     }
                 );
@@ -2253,7 +2122,7 @@ usort(
                         removeButton.addEventListener(
                             'click',
                             function() {
-                                removeAdminQueueItem(index);
+                                removeAdminQueueItem(index, item.sequence);
                             }
                         );
 
@@ -2276,7 +2145,7 @@ usort(
                 2000
             );
 
-            async function removeAdminQueueItem(index) {
+            async function removeAdminQueueItem(index, expectedSequence) {
                 try {
                     const response =
                         await fetch(
@@ -2286,7 +2155,8 @@ usort(
                                     'Content-Type': 'application/json'
                                 },
                                 body: JSON.stringify({
-                                    index: index
+                                    index: index,
+                                    expectedSequence: expectedSequence
                                 }),
                                 cache: 'no-store'
                             }
@@ -2294,6 +2164,10 @@ usort(
 
                     const data =
                         await response.json();
+
+                    if (response.status === 409) {
+                        await loadAdminQueue();
+                    }
 
                     if (!data.success) {
                         throw new Error(

@@ -1,0 +1,187 @@
+<?php
+
+/**
+ * Shared configuration defaults and loading for the touchscreen API and admin.
+ * Saved lists replace defaults; nested settings inherit missing fields.
+ */
+function jukeboxDefaultConfig()
+{
+    return array(
+        'enabled' => true,
+        'title' => 'Jukebox',
+        'scheduleEnabled' => false,
+        'schedules' => [
+            [
+                'start' => '18:00',
+                'end' => '20:00'
+            ]
+        ],
+        'lockoutSeconds' => 30,
+        'lockoutStarts' => 'play',
+        'queueEnabled' => false,
+        'queueLimit' => 5,
+        'allowDuplicateQueueSongs' => false,
+        "contentType" => "sequence",
+        "backgroundType" => "sequence",
+        "backgroundSequence" => "",
+        "clockFormat" => "24",
+        "showSongProgress" => true,
+        "qrcode" => [
+            "enabled" => false,
+            "buttonText" => "Support Our Charity",
+            "title" => "Support Our Charity",
+            "url" => "",
+            "message" => "Scan the QR code with your phone to visit our page.",
+        ],
+        "theme" => [
+            "preset" => "default",
+            "background" => "#111111",
+            "cardBackground" => "#222222",
+            "panelBackground" => "#252525",
+            "text" => "#ffffff",
+            "accent" => "#ffffff",
+            "accentText" => "#000000",
+        ],
+        "ui" => [
+            "hideClock" => false,
+            "hideAttractScreen" => false,
+        ],
+        'sequences' => array()
+    );
+}
+
+function jukeboxMergeConfig(array $saved)
+{
+    $defaults = jukeboxDefaultConfig();
+
+    // Some older installation files used jukeboxTitle.
+    if (!array_key_exists('title', $saved) &&
+        isset($saved['jukeboxTitle']) && is_string($saved['jukeboxTitle'])) {
+        $saved['title'] = $saved['jukeboxTitle'];
+    }
+
+    // Preserve unknown settings for compatibility with other plugin versions.
+    $config = array_replace($defaults, $saved);
+
+    foreach (['schedules', 'sequences'] as $key) {
+        // Do not merge array indexes: an empty saved list is intentional.
+        // A malformed list container must not silently activate a default row.
+        if (array_key_exists($key, $saved) &&
+            (!is_array($saved[$key]) || !array_is_list($saved[$key]))) {
+            $config[$key] = [];
+        }
+    }
+
+    foreach (['qrcode', 'theme', 'ui'] as $key) {
+        $group = $saved[$key] ?? [];
+        if (!is_array($group) || ($group !== [] && array_is_list($group))) {
+            $group = [];
+        }
+        $config[$key] = array_replace($defaults[$key], $group);
+    }
+
+    return $config;
+}
+
+function jukeboxReadConfig($configFile)
+{
+    if (!is_file($configFile)) {
+        return jukeboxDefaultConfig();
+    }
+
+    $contents = @file_get_contents($configFile);
+    if ($contents === false) {
+        return jukeboxDefaultConfig();
+    }
+
+    $saved = json_decode($contents, true);
+    if (!is_array($saved) || ($saved !== [] && array_is_list($saved))) {
+        return jukeboxDefaultConfig();
+    }
+
+    return jukeboxMergeConfig($saved);
+}
+
+/**
+ * Only canonical 24-hour HH:MM strings are valid schedule times.
+ */
+function jukeboxIsValidScheduleTime($value)
+{
+    return is_string($value) &&
+        preg_match('/\A(?:[01]\d|2[0-3]):[0-5]\d\z/', $value) === 1;
+}
+
+/**
+ * Return usable schedule rows in their saved order, without inventing times.
+ */
+function jukeboxValidScheduleRows($schedules)
+{
+    if (!is_array($schedules)) {
+        return [];
+    }
+
+    $valid = [];
+    foreach ($schedules as $schedule) {
+        if (!is_array($schedule)) {
+            continue;
+        }
+
+        $start = $schedule['start'] ?? null;
+        $end = $schedule['end'] ?? null;
+
+        if (jukeboxIsValidScheduleTime($start) && jukeboxIsValidScheduleTime($end)) {
+            $valid[] = ['start' => $start, 'end' => $end];
+        }
+    }
+
+    return $valid;
+}
+
+/**
+ * Convert submitted schedule rows to the saved format.
+ * Pair fields by their submitted index; never supply an implicit time window.
+ */
+function jukeboxSchedulesFromForm($starts, $ends)
+{
+    if (!is_array($starts) || !is_array($ends)) {
+        return [];
+    }
+
+    $schedules = [];
+    foreach ($starts as $index => $start) {
+        $end = $ends[$index] ?? null;
+        if (!is_string($start) || !is_string($end)) {
+            continue;
+        }
+
+        $schedules[] = ['start' => trim($start), 'end' => trim($end)];
+    }
+
+    return jukeboxValidScheduleRows($schedules);
+}
+
+
+/**
+ * Extract a filename from an FPP-reported path without locale-dependent
+ * basename() behaviour or URL decoding. FPP runs on a Unix filesystem.
+ */
+function jukeboxFilenameFromPath($path)
+{
+    if (!is_string($path)) {
+        return '';
+    }
+
+    $separator = strrpos($path, '/');
+    return $separator === false ? $path : substr($path, $separator + 1);
+}
+
+/** Validate a single literal filename (percent signs are not decoded). */
+function jukeboxIsValidContentFilename($filename)
+{
+    return is_string($filename) &&
+        $filename !== '' &&
+        $filename !== '.' &&
+        $filename !== '..' &&
+        strpbrk($filename, "/\\") === false &&
+        preg_match('/[\x00-\x1F\x7F]/', $filename) === 0;
+}

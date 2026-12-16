@@ -49,13 +49,13 @@ if [[ ! -f "$CONFIG" ]]; then
 cat > "$CONFIG" <<'JSONEOF'
 {
     "enabled": true,
-    "jukeboxTitle": "Jukebox",
+    "title": "Jukebox",
     "scheduleEnabled": false,
     "schedules": [
-        [
-            "start": "17:00",
-            "end": "21:00"
-        ]
+        {
+            "start": "18:00",
+            "end": "20:00"
+        }
     ],
     "lockoutSeconds": 30,
     "lockoutStarts": "play",
@@ -67,23 +67,27 @@ cat > "$CONFIG" <<'JSONEOF'
     "backgroundSequence": "",
     "clockFormat": "24",
     "showSongProgress": true,
-    "qrcode": [
+    "qrcode": {
         "enabled": false,
         "buttonText": "Support Our Charity",
         "title": "Support Our Charity",
         "url": "",
-        "message": "Scan the QR code with your phone to visit our page.",
-    ],
-    "theme": [
+        "message": "Scan the QR code with your phone to visit our page."
+    },
+    "theme": {
         "preset": "default",
         "background": "#111111",
         "cardBackground": "#222222",
         "panelBackground": "#252525",
         "text": "#ffffff",
         "accent": "#ffffff",
-        "accentText": "#000000",
-    ],
-    "sequences": []	
+        "accentText": "#000000"
+    },
+    "ui": {
+        "hideClock": false,
+        "hideAttractScreen": false
+    },
+    "sequences": []
 }
 JSONEOF
 fi
