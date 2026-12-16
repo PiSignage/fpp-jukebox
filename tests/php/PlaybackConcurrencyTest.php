@@ -300,4 +300,35 @@ final class PlaybackConcurrencyTest extends TestCase
         self::assertSame(['Song B'], $this->queueNames());
         $this->assertRequests([]);
     }
+
+    public function testBothTabletStatusResponsesReflectQueueSettingsWithoutStoppingPlayback(): void
+    {
+        $this->configure();
+        $this->sandbox->queue([$this->item('Song B')]);
+        $steps = array_fill(0, 6, $this->active());
+        $this->sandbox->scriptFpp($steps);
+
+        $checkBoth = function (bool $queueEnabled): void {
+            foreach ([
+                $this->sandbox->request('status'),
+                $this->sandbox->secondRequest('status'),
+            ] as $response) {
+                $data = $this->assertResponse($response);
+                self::assertSame($queueEnabled, $data['queueEnabled']);
+                self::assertTrue($data['playing']);
+                self::assertSame('Song A.fseq', $data['contentFilename']);
+            }
+        };
+
+        $checkBoth(true);
+        $this->assertResponse($this->sandbox->request('admin/save', 'POST',
+            $this->config(['queueEnabled' => false])));
+        $checkBoth(false);
+        self::assertSame([], $this->queueNames(true));
+        $this->assertResponse($this->sandbox->request('admin/save', 'POST', $this->config()));
+        $checkBoth(true);
+        self::assertSame([], $this->queueNames(true));
+        $this->assertRequests($steps);
+    }
+
 }

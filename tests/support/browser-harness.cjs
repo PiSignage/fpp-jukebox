@@ -53,7 +53,7 @@ function createFakeClock(start = Date.parse('2026-12-15T18:00:00Z')) {
     };
 }
 
-async function createBrowserHarness({ elements = {}, start, songButtons = [] } = {}) {
+async function createBrowserHarness({ elements = {}, start, songButtons = [], transport } = {}) {
     const clock = createFakeClock(start);
     const requests = [];
     const responses = [];
@@ -61,15 +61,17 @@ async function createBrowserHarness({ elements = {}, start, songButtons = [] } =
     const logs = [];
     const listeners = new Map();
 
-    function expect(endpoint, body, { method = 'GET', status = 200 } = {}) {
-        responses.push({ url: prefix + '/' + endpoint, method, body, status });
+    function expect(endpoint, body, { method = 'GET', status = 200, waitFor } = {}) {
+        responses.push({ url: prefix + '/' + endpoint, method, body, status, waitFor });
     }
 
     // The current production script calls restoreInitialPlayback at load.
     // Give it a real scripted idle bootstrap response; do not remove code.
-    expect('status', { success: true, playing: false, playlist: null, available: true });
-    expect('config', { success: true, config: { enabled: true, backgroundSequence: '' } });
-    expect('sequences', { success: true, sequences: [] });
+    if (!transport) {
+        expect('status', { success: true, playing: false, playlist: null, available: true });
+        expect('config', { success: true, config: { enabled: true, backgroundSequence: '' } });
+        expect('sequences', { success: true, sequences: [] });
+    }
 
     const document = {
         getElementById: id => elements[id] ?? null,
@@ -93,11 +95,18 @@ async function createBrowserHarness({ elements = {}, start, songButtons = [] } =
         async fetch(url, options = {}) {
             const actual = { url, method: options.method ?? 'GET', body: options.body };
             requests.push(actual);
+            if (transport && responses.length === 0) {
+                const result = await transport(actual);
+                const status = result.status ?? 200;
+                return { ok: status >= 200 && status < 300, status,
+                    json: async () => structuredClone(result.body) };
+            }
             const expected = responses.shift();
             if (!expected || actual.url !== expected.url || actual.method !== expected.method) {
                 unexpected.push({ expected, actual });
                 throw new Error('Unexpected test fetch: ' + actual.method + ' ' + url);
             }
+            if (expected.waitFor) await expected.waitFor;
             return {
                 ok: expected.status >= 200 && expected.status < 300,
                 status: expected.status,

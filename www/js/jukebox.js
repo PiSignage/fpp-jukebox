@@ -2,6 +2,9 @@ const API_BASE = '/api/plugin/fpp-jukebox';
 const placeholderArtwork = '/api/file/images/placeholder.jpg';
 
 let sharedStatusRequest = null;
+let playbackRevision = 0;
+let queueRequestRevision = 0;
+let queueAppliedRevision = 0;
 let lockoutSeconds = 30;
 
 let statusTimer = null;
@@ -83,7 +86,7 @@ async function getJukeboxStatus() {
         return sharedStatusRequest;
     }
 
-    sharedStatusRequest = (async () => {
+    const request = (async () => {
         const response = await fetch(
             API_BASE + '/status',
             {
@@ -106,14 +109,23 @@ async function getJukeboxStatus() {
             );
         }
 
+        // A local playback command may have completed since this poll began.
+        // Never apply a status snapshot from before that command.
+        if (sharedStatusRequest !== request) {
+            return getJukeboxStatus();
+        }
+        syncQueueSetting(data);
         return data;
 
     })();
+    sharedStatusRequest = request;
 
     try {
-        return await sharedStatusRequest;
+        return await request;
     } finally {
-        sharedStatusRequest = null;
+        if (sharedStatusRequest === request) {
+            sharedStatusRequest = null;
+        }
     }
 }
 
@@ -368,6 +380,12 @@ function renderSequences(sequences) {
     );
 }
 
+// Discard status requests issued before a newly accepted playback command.
+function invalidatePlaybackStatus() {
+    playbackRevision++;
+    sharedStatusRequest = null;
+}
+
 // Play sequence
 async function playSequence(sequence) {
     // A rapid second tap on this tablet must not overwrite the local
@@ -561,6 +579,8 @@ async function submitPlaySequence(sequence) {
             return;
         }
 
+        invalidatePlaybackStatus();
+
         // This was a new sequnce that fpp
         // actually stated
         currentSequence = sequence;
@@ -671,9 +691,15 @@ async function checkPlaybackStatus() {
     }
 
     playbackStatusCheckRunning = true;
+    const revision = playbackRevision;
 
     try {
         const data = await getJukeboxStatus();
+
+        // A newer local selection owns the monitor now.
+        if (revision !== playbackRevision) {
+            return;
+        }
 
         // Status request succeeded
         statusFailureCount = 0;
@@ -949,6 +975,8 @@ async function handlePlaybackFinished(status) {
                     'Started queued sequence:',
                     data.title
                 );
+
+                invalidatePlaybackStatus();
 
                 // Update Most Popular badge
                 refreshMostPopularBadge();
@@ -1663,37 +1691,7 @@ function scheduleAvailabilityCheck(delay) {
 
 async function checkAvailability() {
     try {
-        const response =
-            await fetch(
-                API_BASE + '/status',
-                {
-                    cache: 'no-store',
-                    signal: AbortSignal.timeout(5000)
-                }
-            );
-
-        if (!response.ok) {
-            jukeboxConnectionFailure();
-
-            console.warn(
-                'Availability check failed:',
-                response.status
-            );
-
-            return;
-        }
-
-        const data =
-            await response.json();
-
-        if (!data.success) {
-            jukeboxConnectionFailure();
-
-            console.warn(
-                'Invalid jukebox status response.'
-            );
-            return;
-        }
+        const data = await getJukeboxStatus();
 
         // Valid response received.
         jukeboxConnectionSuccess();
@@ -1801,6 +1799,28 @@ async function handleJukeboxAvailable() {
 /* ==========================================================================
    Load Queue
    ========================================================================== */
+// Queue settings are shared by all tablets, not fixed at page load.
+function syncQueueSetting(status) {
+    if (typeof status.queueEnabled !== 'boolean' ||
+        queueEnabled === status.queueEnabled) {
+        return;
+    }
+
+    queueEnabled = status.queueEnabled;
+    queueAppliedRevision = ++queueRequestRevision;
+    clearInterval(queueTimer);
+    queueTimer = null;
+    hideQueue();
+    updateQueueAvailability(false);
+
+    if (!queueEnabled) {
+        closeQueueModal();
+    } else if (document.getElementById('selectionScreen')?.classList.contains('active')) {
+        loadQueue();
+        queueTimer = setInterval(loadQueue, 1000);
+    }
+}
+
 async function loadQueue() {
     if (!queueEnabled) {
         return;
@@ -1834,6 +1854,7 @@ async function loadQueue() {
         return;
     }
 
+    const revision = ++queueRequestRevision;
     try {
 
         const response =
@@ -1851,9 +1872,11 @@ async function loadQueue() {
         const data =
             await response.json();
 
-        if (!data.success) {
+        if (!data.success || !queueEnabled || revision < queueAppliedRevision) {
             return;
         }
+
+        queueAppliedRevision = revision;
 
         const queue =
             data.queue || [];
@@ -2306,7 +2329,9 @@ async function restoreInitialPlayback() {
      */
     if (
         state.type !== 'jukebox' ||
-        !state.sequence
+        !state.sequence ||
+        selectionRequestRunning ||
+        currentSequence !== null
     ) {
         return;
     }
@@ -2374,19 +2399,25 @@ function startSharedPlaybackMonitor() {
             if (
                 jukeboxWasAvailable === false ||
                 currentSequence !== null ||
+                selectionRequestRunning ||
                 sharedPlaybackCheckInProgress
             ) {
                 return;
             }
 
             sharedPlaybackCheckInProgress = true;
+            const revision = playbackRevision;
 
             try {
                 const state = await detectInitialPlayback();
 
                 // Another tablet has started a jukebox song.
                 if (
+                    revision === playbackRevision &&
                     currentSequence === null &&
+                    !selectionRequestRunning &&
+                    jukeboxWasAvailable !== false &&
+                    state.availability?.available !== false &&
                     state.type === 'jukebox' &&
                     state.sequence
                 ) {

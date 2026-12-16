@@ -614,6 +614,7 @@ function jukeboxGetStatus()
         'enabled' => $enabled,
         'scheduled' => $scheduled,
         'available' => $available,
+        'queueEnabled' => !empty($config['queueEnabled']),
         'playing' => $playing,
         'statusName' => $statusName,
         'playlist' => $playlist,

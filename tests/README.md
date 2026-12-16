@@ -320,3 +320,28 @@ multi-tablet synchronisation remains Stage 5.3.
 The test-only API source adapter normalises checkout line endings before
 injecting the response barrier. `ApiSourceAdapterTest.php` verifies both
 LF and CRLF versions of the actual API source without starting a server.
+
+## Stage 5.3 multi-tablet synchronisation
+
+`multi-tablet.test.cjs` runs independent VM touchscreen clients against a
+shared deterministic simulated server. It covers remote playback discovery,
+competing queue advances and FIFO recovery, reload, shared lockout expiry
+and temporary failure, reconnect, administrator queue changes and
+schedule close/reopen. Additional delayed-response tests cover stale queue
+snapshots, slow queue polls, invalidated playback snapshots and a remote
+detection racing a local selection.
+
+The status API now includes the current `queueEnabled` setting.
+Connected tablets apply it during their normal shared status polls, stop
+or restart queue polling as appropriate, and close the queue modal when
+disabled. Older queue responses cannot overwrite newer applied data or
+restore a disabled queue. A confirmed local playback command invalidates
+pending pre-command status snapshots; availability shares the existing
+status request rather than starting a separate one.
+
+The real PHP sandbox checks both independent API workers observe the
+same queue setting before/after disabling and re-enabling queueing,
+without issuing a playback command. The Stage 5.2 PHP concurrency cases
+remain the authoritative tests of server locking. The simulated browser
+server is not an FPP emulator or substitute for the real API tests.
+Real FPP and physical two-tablet validation are still required.
