@@ -174,3 +174,41 @@ The scripted FPP server does not implement FPP's own URL decoding:
 these tests establish what the plugin sends, not that every FPP release
 accepts that encoding. Test against real FPP versions before release,
 especially where earlier versions required different space encoding.
+
+## Stage 4.2 background playback modes
+
+`BackgroundPlaybackTest.php` exercises 16 combinations: no background,
+background sequence, playlist or video; sequence or video guest content;
+queueing enabled or disabled. Each case runs actual API routes against
+scripted FPP responses, using filenames with spaces. It checks the exact
+FPP requests, no unnecessary stops, immediate selection, replacement of
+guest playback, FIFO advancement, preservation of waiting entries while
+a guest selection is still active, empty queue and recorded play counts.
+
+The command policy is intentionally unchanged:
+
+| Configured background | Guest sequence | Guest video |
+| --- | --- | --- |
+| None (including a blank playlist selection) | Playlist start | Insert Playlist Immediate |
+| Sequence | Playlist start | Insert Playlist Immediate |
+| Playlist | Insert Playlist Immediate | Insert Playlist Immediate |
+| Video | Playlist start | Insert Playlist Immediate |
+
+Only inserted content needs the explicit stop before replacement when
+queueing is disabled and a guest item (not the background) is playing.
+Seven additional video status cases verify actual media filenames, full
+paths, missing playlist names, a different guest video, stopped media,
+stale idle status and non-media status.
+
+The status API now returns a boolean `backgroundPlaying` from the same
+classifier used by the API's playback and queue logic. The touchscreen
+uses it for initial recovery and playback monitoring, retaining its
+older playlist/sequence fallback when the field is absent.
+`background-playback.test.cjs` checks recovery, legacy status responses,
+and queue progression on background resumption.
+
+The scripted FPP server models resumption and command responses; it
+does not run real FPP playback, guarantee background resumption, or
+validate the precise stop/insert semantics on different FPP versions.
+Those checks require a device. In particular, direct sequence starts
+retain the existing behaviour with standalone sequence/video backgrounds.

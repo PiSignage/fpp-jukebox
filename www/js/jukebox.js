@@ -652,6 +652,7 @@ async function checkPlaybackStatus() {
              */
             if (
                 data.playing &&
+                data.backgroundPlaying !== true &&
                 typeof data.playlist === 'string' &&
                 data.playlist !== '' &&
                 (
@@ -752,6 +753,7 @@ async function checkPlaybackStatus() {
          * or another playlist has taken over.
          */
         if (
+            data.backgroundPlaying === true ||
             data.playlist !== currentPlaylist
         ) {
             console.log(
@@ -2100,93 +2102,48 @@ async function detectInitialPlayback() {
             );
         }
 
-        // Nothing is currently playing.
-        if (
-            !statusData.playing ||
-            !statusData.playlist
-        ) {
+        // Use the same background classification as the server's queue
+        // logic, including standalone video playback. Older APIs may not
+        // supply the flag, so retain their sequence/playlist comparison.
+        const currentPlaylist = statusData.playlist;
+        const backgroundType = configData.config.backgroundType || 'sequence';
+        const backgroundItem = configData.config.backgroundSequence || '';
 
-            console.log(
-                'Initial playback: idle'
-            );
+        let backgroundPlaying = statusData.backgroundPlaying === true;
+        if (
+            typeof statusData.backgroundPlaying !== 'boolean' &&
+            statusData.playing &&
+            typeof currentPlaylist === 'string' &&
+            backgroundItem
+        ) {
+            if (backgroundType === 'playlist' || backgroundType === 'video') {
+                backgroundPlaying = currentPlaylist === backgroundItem;
+            } else if (backgroundType === 'sequence') {
+                backgroundPlaying =
+                    currentPlaylist.replace(/\.fseq$/i, '') ===
+                    backgroundItem.replace(/\.fseq$/i, '');
+            }
+        }
+
+        if (statusData.playing && backgroundPlaying) {
+            console.log('Initial playback: background', currentPlaylist);
+
+            return {
+                type: 'background',
+                availability: statusData,
+                playlist: currentPlaylist || null,
+                sequence: null
+            };
+        }
+
+        // Nothing is currently playing.
+        if (!statusData.playing || !currentPlaylist) {
+            console.log('Initial playback: idle');
 
             return {
                 type: 'idle',
                 availability: statusData,
                 playlist: null,
-                sequence: null
-            };
-        }
-
-        // Current item reported by FPP.
-        const currentPlaylist = statusData.playlist;
-
-        // Configured background.
-        const backgroundType =
-            configData.config.backgroundType || 'sequence';
-
-        const backgroundItem =
-            configData.config
-                .backgroundSequence ||
-            '';
-
-        /*
-         * Determine whether FPP is currently
-         * playing the configured background.
-         */
-        let backgroundPlaying = false;
-
-        /*
-         * Background playlist.
-         *
-         * FPP reports the playlist name directly,
-         * so compare it without modifying it.
-         */
-        if (
-            backgroundType === 'playlist' &&
-            backgroundItem
-        ) {
-            backgroundPlaying =
-                currentPlaylist === backgroundItem;
-        }
-
-        /*
-         * Background sequence.
-         *
-         * FPP may report the sequence with or
-         * without the .fseq extension.
-         */
-        if (
-            backgroundType === 'sequence' &&
-            backgroundItem
-        ) {
-            const normalisedCurrent =
-                currentPlaylist.replace(
-                    /\.fseq$/i,
-                    ''
-                );
-
-            const normalisedBackground =
-                backgroundItem.replace(
-                    /\.fseq$/i,
-                    ''
-                );
-
-            backgroundPlaying =
-                normalisedCurrent === normalisedBackground;
-        }
-
-        // Background is playing
-        if (backgroundPlaying) {
-            console.log(
-                'Initial playback: background',
-                statusData.playlist
-            );
-
-            return {
-                type: 'background',
-                availability: statusData,
-                playlist: statusData.playlist,
                 sequence: null
             };
         }

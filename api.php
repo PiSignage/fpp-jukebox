@@ -601,6 +601,7 @@ function jukeboxGetStatus()
     $playing = false;
     $statusName = 'idle';
     $playlist = null;
+    $backgroundPlaying = false;
 
     $millisecondsElapsed = null;
     $secondsRemaining = null;
@@ -616,7 +617,8 @@ function jukeboxGetStatus()
             if (isset($status['status_name'])) {
                 $statusName = $status['status_name'];
                 $playing = $statusName !== 'idle';
-                $playlist = $status['current_playlist']['playlist'];
+                $playlist = $status['current_playlist']['playlist'] ?? null;
+                $backgroundPlaying = jukeboxStatusIsBackgroundPlaying($config, $status);
             }
 
             // Playback timing
@@ -642,6 +644,7 @@ function jukeboxGetStatus()
         'playing' => $playing,
         'statusName' => $statusName,
         'playlist' => $playlist,
+        'backgroundPlaying' => $backgroundPlaying,
         // 'fppStatus' => $status,
         'milliseconds_elapsed' => $millisecondsElapsed,
         'seconds_remaining' => $secondsRemaining,
@@ -1838,128 +1841,78 @@ function jukeboxRemoveQueueItem()
  *
  * @return bool
  */
+/**
+ * Evaluate a single FPP status snapshot for both API queue decisions and
+ * touchscreen playback recovery. Never classify idle playback as background.
+ */
+function jukeboxStatusIsBackgroundPlaying($config, $status)
+{
+    $backgroundType = $config['backgroundType'] ?? 'sequence';
+    $backgroundItem = $config['backgroundSequence'] ?? '';
+
+    if (
+        !is_string($backgroundItem) ||
+        $backgroundItem === '' ||
+        !is_array($status) ||
+        empty($status['status_name']) ||
+        $status['status_name'] === 'idle'
+    ) {
+        return false;
+    }
+
+    // Standalone video is identified by the media currently playing.
+    // The playlist name need not match the actual media filename.
+    if ($backgroundType === 'video') {
+        return (
+            ($status['current_playlist']['type'] ?? '') === 'media' &&
+            ($status['media_playing'] ?? false) === true &&
+            jukeboxFilenameFromPath($status['current_song'] ?? '') === $backgroundItem
+        );
+    }
+
+    $currentPlaylist = $status['current_playlist']['playlist'] ?? '';
+
+    if (!is_string($currentPlaylist) || $currentPlaylist === '') {
+        return false;
+    }
+
+    // A named playlist must match exactly; filenames are not playlist names.
+    if ($backgroundType === 'playlist') {
+        return $currentPlaylist === $backgroundItem;
+    }
+
+    // Standalone sequences may be reported with or without .fseq.
+    return preg_replace('/\.fseq$/i', '', $currentPlaylist) ===
+        preg_replace('/\.fseq$/i', '', $backgroundItem);
+}
+
 function jukeboxIsBackgroundPlaying()
 {
     $config = jukeboxLoadConfig();
 
-    $backgroundType =
-        $config['backgroundType']
-        ?? 'sequence';
-
-    $backgroundItem =
-        $config['backgroundSequence'] ?? '';
-
-    if ($backgroundItem === '') {
+    if (($config['backgroundSequence'] ?? '') === '') {
         return false;
     }
 
     $url = 'http://127.0.0.1/api/fppd/status';
 
-    $context =
-        stream_context_create(
-            array(
-                'http' => array(
-                    'method' => 'GET',
-                    'timeout' => 2,
-                    'ignore_errors' => true
-                )
-            )
-        );
+    $context = stream_context_create(array(
+        'http' => array(
+            'method' => 'GET',
+            'timeout' => 2,
+            'ignore_errors' => true
+        )
+    ));
 
-    $response =
-        @file_get_contents(
-            $url,
-            false,
-            $context
-        );
+    $response = @file_get_contents($url, false, $context);
 
     if ($response === false) {
         return false;
     }
 
-    $status =
-        json_decode(
-            $response,
-            true
-        );
-
-    if (!is_array($status)) {
-        return false;
-    }
-
-    $currentPlaylist =
-        $status['current_playlist']['playlist']
-        ?? '';
-
-    if ($currentPlaylist === '') {
-        return false;
-    }
-
-    /*
-     * Background video
-     *
-     * FPP reports standalone video playback as:
-     *
-     * current_playlist.type = media
-     * current_song = filename.mp4
-     * media_playing = true
-     */
-    if ($backgroundType === 'video') {
-        $currentType =
-            $status['current_playlist']['type']
-            ?? '';
-
-        $currentVideo =
-            $status['current_song']
-            ?? '';
-
-        $mediaPlaying =
-            $status['media_playing']
-            ?? false;
-
-        return (
-            $currentType === 'media' &&
-            $mediaPlaying === true &&
-            $currentVideo === $backgroundItem
-        );
-    }
-
-    /*
-     * Background playlist
-     *
-     * FPP reports the playlist name in
-     * current_playlist.playlist.
-     */
-    if ($backgroundType === 'playlist') {
-        return (
-            $currentPlaylist ===
-            $backgroundItem
-        );
-    }
-
-    /*
-     * Background sequence
-     * 
-     * FPP may report the sequence with or
-     * without the .fseq extension.
-     */
-    $currentSequence =
-        preg_replace(
-            '/\.fseq$/i',
-            '',
-            $currentPlaylist
-        );
-
-    $backgroundSequence =
-        preg_replace(
-            '/\.fseq$/i',
-            '',
-            $backgroundItem
-        );
-
-    return (
-        $currentSequence ===
-        $backgroundSequence
+    return jukeboxStatusIsBackgroundPlaying(
+        $config,
+        json_decode($response, true)
     );
 }
 
