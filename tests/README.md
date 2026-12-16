@@ -316,3 +316,7 @@ same helper used by the real administration form.
 against rapid same/different song taps and confirms that a busy response
 releases it. The cross-device lock is still authoritative. Full live
 multi-tablet synchronisation remains Stage 5.3.
+
+The test-only API source adapter normalises checkout line endings before
+injecting the response barrier. `ApiSourceAdapterTest.php` verifies both
+LF and CRLF versions of the actual API source without starting a server.

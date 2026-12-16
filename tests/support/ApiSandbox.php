@@ -24,27 +24,10 @@ final class ApiSandbox
             $mockOrigin = $this->startServer('fpp-router.php');
 
             $source = file_get_contents(__DIR__ . '/../../api.php');
-            // The production API uses a fixed FPP origin and the wall clock.
-            // Redirect those dependencies in the sandbox copy only.
-            $adapted = str_replace('http://127.0.0.1/', $mockOrigin . '/', $source, $count);
-            if ($count === 0 || str_contains($adapted, 'http://127.0.0.1/')) {
-                throw new RuntimeException('Cannot safely redirect the FPP origin');
+            if ($source === false) {
+                throw new RuntimeException('Unable to read production API source');
             }
-            $adapted = preg_replace('/\bdate\s*\(/', 'jukeboxTestDate(', $adapted);
-            $adapted = preg_replace('/\btime\s*\(/', 'jukeboxTestTime(', $adapted);
-            // Verification delays are deterministic in the test-only copy.
-            $adapted = preg_replace('/\bmicrotime\s*\(true\)/', 'jukeboxTestMonotonicTime()', $adapted);
-            $adapted = preg_replace('/\busleep\s*\(/', 'jukeboxTestUsleep(', $adapted);
-            // Fault injection for queue replacement; the normal path still uses rename().
-            $adapted = str_replace('@rename($temporary, $path)',
-                '@jukeboxTestQueueRename($temporary, $path)', $adapted);
-            // Pause one real FPP response while the production lock is held.
-            $needle = "    return [\n        'success' => \$success,\n        'httpCode' => \$httpCode,";
-            $adapted = str_replace($needle, '    jukeboxTestFppResponseBarrier();' . "\n" . $needle,
-                $adapted, $barrierCount);
-            if ($barrierCount !== 1) {
-                throw new RuntimeException('Cannot locate FPP response barrier');
-            }
+            $adapted = self::adaptApiSource($source, $mockOrigin);
             file_put_contents($this->root . '/media/plugins/fpp-jukebox/api.php', $adapted);
             if (!copy(__DIR__ . '/../../config/config.php',
                 $this->root . '/media/plugins/fpp-jukebox/config/config.php')) {
@@ -55,6 +38,37 @@ final class ApiSandbox
             $this->close();
             throw $error;
         }
+    }
+
+    /**
+     * Adapt only the isolated test copy, regardless of checkout line endings.
+     */
+    public static function adaptApiSource(string $source, string $mockOrigin): string
+    {
+        // Git may check out PHP files using CRLF on Windows.
+        $source = str_replace(["\r\n", "\r"], "\n", $source);
+        // The production API uses a fixed FPP origin and the wall clock.
+        // Redirect those dependencies in the sandbox copy only.
+        $adapted = str_replace('http://127.0.0.1/', $mockOrigin . '/', $source, $count);
+        if ($count === 0 || str_contains($adapted, 'http://127.0.0.1/')) {
+            throw new RuntimeException('Cannot safely redirect the FPP origin');
+        }
+        $adapted = preg_replace('/\bdate\s*\(/', 'jukeboxTestDate(', $adapted);
+        $adapted = preg_replace('/\btime\s*\(/', 'jukeboxTestTime(', $adapted);
+        // Verification delays are deterministic in the test-only copy.
+        $adapted = preg_replace('/\bmicrotime\s*\(true\)/', 'jukeboxTestMonotonicTime()', $adapted);
+        $adapted = preg_replace('/\busleep\s*\(/', 'jukeboxTestUsleep(', $adapted);
+        // Fault injection for queue replacement; the normal path still uses rename().
+        $adapted = str_replace('@rename($temporary, $path)',
+            '@jukeboxTestQueueRename($temporary, $path)', $adapted);
+        // Pause one real FPP response while the production lock is held.
+        $needle = "    return [\n        'success' => \$success,\n        'httpCode' => \$httpCode,";
+        $adapted = str_replace($needle, '    jukeboxTestFppResponseBarrier();' . "\n" . $needle,
+            $adapted, $barrierCount);
+        if ($barrierCount !== 1) {
+            throw new RuntimeException('Cannot locate FPP response barrier');
+        }
+        return $adapted;
     }
 
     public function setClock(string $isoTime): void
