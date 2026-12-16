@@ -47,10 +47,33 @@ function jukeboxTestUsleep(int $microseconds): void
 
 function jukeboxTestQueueRename(string $from, string $to): bool
 {
-    if (is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-queue-rename')) {
+    if (basename($to) === 'plugin.fpp-jukebox-queue' &&
+        is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-queue-rename')) {
         return false;
     }
     return rename($from, $to);
+}
+
+// One-shot barrier after a real FPP HTTP response. The production
+// playback lock is untouched; only the response delivery is delayed.
+function jukeboxTestFppResponseBarrier(): void
+{
+    $root = getenv('JUKEBOX_TEST_ROOT');
+    $arm = $root . '/barrier-arm';
+    if (!is_file($arm) || !@rename($arm, $root . '/barrier-reached')) {
+        return;
+    }
+
+    $deadline = microtime(true) + 15;
+    do {
+        clearstatcache();
+        if (is_file($root . '/barrier-release')) {
+            return;
+        }
+        usleep(10000);
+    } while (microtime(true) < $deadline);
+
+    throw new RuntimeException('Test FPP response barrier timed out');
 }
 
 $settings = [
@@ -62,6 +85,15 @@ require $root . '/media/plugins/fpp-jukebox/api.php';
 
 $prefix = '/api/plugin/fpp-jukebox/';
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+// Test-only entry point to the exact settings-save helper used by content.php.
+if ($path === $prefix . 'admin/save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $newConfig = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
+    $result = jukeboxSaveAdminConfig(JUKEBOX_CONFIG_FILE, $newConfig);
+    http_response_code($result['httpCode']);
+    echo json($result);
+    return;
+}
+
 foreach (getEndpointsfppJukebox() as $endpoint) {
     if ($path === $prefix . $endpoint['endpoint'] &&
         $_SERVER['REQUEST_METHOD'] === $endpoint['method']) {

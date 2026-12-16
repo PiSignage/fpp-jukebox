@@ -280,3 +280,39 @@ selection detection, preserving active Now Playing state, and queue-full
 button feedback. As before, a permanently failing waiting item may require
 admin removal; there is no automatic unbounded retry of rejected commands.
 Concurrent HTTP requests and full multi-tablet recovery are later stages.
+
+## Stage 5.2 concurrent requests and queue disable
+
+`PlaybackConcurrencyTest.php` uses two independent PHP HTTP server
+processes against the same sandbox files and actual production playback
+lock. Worker A makes a real FPP HTTP request and pauses at a test-only
+one-shot response barrier; worker B makes overlapping HTTP requests
+before A is released. No reliance on random sleeps or a single-threaded
+server's request serialization. The harness works with separate processes
+on Windows or Linux and times out/release-cleans a stalled barrier.
+
+The cases cover simultaneous direct plays, duplicate queue requests,
+last-slot contention, simultaneous queue-next, admin remove/clear/reset
+and settings saves, shared lockout, command/verification failure and a
+schedule closing during overlap. Busy mutations now return HTTP 503
+so queue-next contention can use the existing bounded-delay retry path.
+The statistics reset shares the playback lock; statistics readers no
+longer initialise a missing file during another request. Queue, statistics,
+configuration and lockout snapshots use the same atomic JSON writer.
+The queue-specific fault injection still exercises actual rename on
+the success path.
+
+The queue-disable policy supersedes Stage 5.1's retained-list behaviour:
+saving settings with queueing disabled clears waiting items, without
+stopping active media. A delayed queue-next also clears disabled entries.
+Re-enabling clears any stale legacy entries first. If clearing fails,
+queueing remains disabled and the admin sees an error; it cannot be
+re-enabled until clearing succeeds. A busy settings save is rejected
+without modifying settings or queue; retry after the pending playback
+request returns. The isolated test-only admin/save route calls the
+same helper used by the real administration form.
+
+`playback-concurrency.test.cjs` checks a local in-flight selection guard
+against rapid same/different song taps and confirms that a busy response
+releases it. The cross-device lock is still authoritative. Full live
+multi-tablet synchronisation remains Stage 5.3.

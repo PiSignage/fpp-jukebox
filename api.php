@@ -655,9 +655,7 @@ function jukeboxPlay()
     $playbackLock = jukeboxAcquirePlaybackLock();
 
     if ($playbackLock === false) {
-        return jukeboxError(
-            'The jukebox is busy processing another request, Please try again.'
-        );
+        return jukeboxPlaybackBusyError();
     }
 
     try {
@@ -938,6 +936,11 @@ function jukeboxError($message, $httpCode = 400)
     ));
 }
 
+function jukeboxPlaybackBusyError()
+{
+    return jukeboxError('The jukebox is busy. Please try again.', 503);
+}
+
 /**
  * Send a GET request to the FPP API.
  *
@@ -1165,8 +1168,7 @@ function jukeboxIsWithinSchedule($config)
 /**
  * Load jukebox statistics.
  *
- * Creates the statistics file if it does not
- * already exist.
+ * Missing statistics are returned as defaults without writing a file.
  *
  * @return array
  */
@@ -1179,26 +1181,18 @@ function jukeboxLoadStats()
         'daily' => array()
     );
 
-    // Statistics file doesn't exist yet.
+    // A reader must not overwrite a newly recorded play by
+    // initialising statistics outside the playback lock.
     if (!file_exists(JUKEBOX_STATS_FILE)) {
-        file_put_contents(
-            JUKEBOX_STATS_FILE,
-            json_encode(
-                $defaultStats,
-                JSON_PRETTY_PRINT |
-                    JSON_UNESCAPED_SLASHES
-            )
-        );
-
         return $defaultStats;
     }
 
     // Read existing statistics.
     $stats =
         json_decode(
-            file_get_contents(
+            @file_get_contents(
                 JUKEBOX_STATS_FILE
-            ),
+            ) ?: '',
             true
         );
 
@@ -1239,16 +1233,7 @@ function jukeboxLoadStats()
  */
 function jukeboxSaveStats($stats)
 {
-    return (
-        file_put_contents(
-            JUKEBOX_STATS_FILE,
-            json_encode(
-                $stats,
-                JSON_PRETTY_PRINT |
-                    JSON_UNESCAPED_SLASHES
-            )
-        ) !== false
-    );
+    return jukeboxAtomicWriteJson(JUKEBOX_STATS_FILE, $stats);
 }
 
 /**
@@ -1448,21 +1433,27 @@ function jukeboxGetStatistics()
 
 function jukeboxResetStatistics()
 {
-    $stats = array(
-        'totalPlays' => 0,
-        'sequences' => array(),
-        'daily' => array()
-    );
-
-    if (!jukeboxSaveStats($stats)) {
-        return jukeboxError(
-            'Unable to reset jukebox statistics.'
-        );
+    // Serialize resets with the read/modify/write in jukeboxRecordPlay().
+    $playbackLock = jukeboxAcquirePlaybackLock();
+    if ($playbackLock === false) {
+        return jukeboxPlaybackBusyError();
     }
 
-    return json(array(
-        'success' => true
-    ));
+    try {
+        $stats = array(
+            'totalPlays' => 0,
+            'sequences' => array(),
+            'daily' => array()
+        );
+
+        if (!jukeboxSaveStats($stats)) {
+            return jukeboxError('Unable to reset jukebox statistics.');
+        }
+
+        return json(array('success' => true));
+    } finally {
+        jukeboxReleasePlaybackLock($playbackLock);
+    }
 }
 
 /*
@@ -1502,19 +1493,25 @@ function jukeboxLoadQueue()
  */
 function jukeboxSaveQueue($queue)
 {
-    $encoded = json_encode(array_values($queue),
+    return jukeboxAtomicWriteJson(JUKEBOX_QUEUE_FILE, array_values($queue));
+}
+
+/** Shared atomic storage for queue, statistics and lockout snapshots. */
+function jukeboxAtomicWriteJson($path, $value)
+{
+    $encoded = json_encode($value,
         JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     if ($encoded === false) {
         return false;
     }
 
-    $temporary = @tempnam(dirname(JUKEBOX_QUEUE_FILE), '.jukebox-queue-');
+    $temporary = @tempnam(dirname($path), '.jukebox-state-');
     if ($temporary === false) {
         return false;
     }
 
     try {
-        if (realpath(dirname($temporary)) !== realpath(dirname(JUKEBOX_QUEUE_FILE))) {
+        if (realpath(dirname($temporary)) !== realpath(dirname($path))) {
             return false;
         }
         if (@file_put_contents($temporary, $encoded) !== strlen($encoded)) {
@@ -1522,15 +1519,15 @@ function jukeboxSaveQueue($queue)
         }
 
         // Match ordinary file creation permissions on the initial save,
-        // and preserve the existing queue's mode on subsequent updates.
-        $mode = is_file(JUKEBOX_QUEUE_FILE)
-            ? @fileperms(JUKEBOX_QUEUE_FILE)
+        // and preserve the existing file's mode on subsequent updates.
+        $mode = is_file($path)
+            ? @fileperms($path)
             : (0666 & ~umask());
         if ($mode !== false) {
             @chmod($temporary, $mode & 0777);
         }
 
-        return @rename($temporary, JUKEBOX_QUEUE_FILE);
+        return @rename($temporary, $path);
     } finally {
         if (is_file($temporary)) {
             @unlink($temporary);
@@ -1548,6 +1545,64 @@ function jukeboxClearQueue()
     return jukeboxSaveQueue(
         array()
     );
+}
+
+/**
+ * Save settings under the same lock as playback and queue mutations.
+ * Disabling never stops active media. Clear before re-enabling so that
+ * selections retained by an older installation cannot unexpectedly play.
+ */
+function jukeboxSaveAdminConfig($configFile, array $newConfig)
+{
+    $lock = jukeboxAcquirePlaybackLock();
+    if ($lock === false) {
+        return ['success' => false, 'httpCode' => 503,
+            'message' => 'The jukebox is busy. Please save again.'];
+    }
+
+    try {
+        $oldConfig = jukeboxReadConfig($configFile);
+        $queueEnabled = !empty($newConfig['queueEnabled']);
+
+        if ($queueEnabled && empty($oldConfig['queueEnabled']) &&
+            !jukeboxClearQueue()) {
+            return ['success' => false, 'httpCode' => 400,
+                'message' => 'Unable to clear the old queue. Queueing remains disabled.'];
+        }
+
+        if (!jukeboxAtomicWriteJson($configFile, $newConfig)) {
+            return ['success' => false, 'httpCode' => 400,
+                'message' => 'Unable to save jukebox settings.'];
+        }
+
+        if (!$queueEnabled && !jukeboxClearQueue()) {
+            // The setting remains disabled even if a filesystem failure
+            // prevents clearing. A future enable must clear successfully.
+            return ['success' => false, 'httpCode' => 400,
+                'message' => 'Settings saved, but unable to clear the queue. Queueing is disabled; please save again.'];
+        }
+
+        return ['success' => true, 'httpCode' => 200,
+            'message' => 'Jukebox settings saved.'];
+    } finally {
+        jukeboxReleasePlaybackLock($lock);
+    }
+}
+
+/** Called with the playback lock held. Never stops active media. */
+function jukeboxDiscardDisabledQueue()
+{
+    if (!jukeboxClearQueue()) {
+        return jukeboxError('Unable to clear the disabled jukebox queue.');
+    }
+
+    return json(array(
+        'success' => true,
+        'queued' => false,
+        'queueEnabled' => false,
+        'queueLength' => 0,
+        'message' => 'Queue is disabled.'
+    ));
 }
 
 /*
@@ -1582,9 +1637,7 @@ function jukeboxPlayNextQueued()
     $playbackLock = jukeboxAcquirePlaybackLock();
 
     if ($playbackLock === false) {
-        return jukeboxError(
-            'The jukebox is busy. Please try again.'
-        );
+        return jukeboxPlaybackBusyError();
     }
 
     try {
@@ -1604,20 +1657,15 @@ function jukeboxPlayNextQueued()
             return jukeboxDiscardUnavailableQueue($config);
         }
 
+        if (empty($config['queueEnabled'])) {
+            // Even a delayed request after an external settings change
+            // must discard disabled waiting entries without starting FPP.
+            return jukeboxDiscardDisabledQueue();
+        }
+
         $queue = jukeboxLoadQueue();
         if ($queue === null) {
             return jukeboxError('Unable to read the jukebox queue.');
-        }
-
-        if (empty($config['queueEnabled'])) {
-            // A delayed tablet request must not play a disabled queue.
-            return json(array(
-                'success' => true,
-                'queued' => false,
-                'queueEnabled' => false,
-                'queueLength' => count($queue),
-                'message' => 'Queue is disabled.'
-            ));
         }
 
         // Nothing waiting.
@@ -1652,13 +1700,7 @@ function jukeboxPlayNextQueued()
         }
 
         if (empty($config['queueEnabled'])) {
-            return json(array(
-                'success' => true,
-                'queued' => false,
-                'queueEnabled' => false,
-                'queueLength' => count($queue),
-                'message' => 'Queue is disabled.'
-            ));
+            return jukeboxDiscardDisabledQueue();
         }
 
         // Reject an invalid stored filename without losing the queue entry.
@@ -1808,9 +1850,7 @@ function jukeboxRemoveQueueItem()
     $playbackLock = jukeboxAcquirePlaybackLock();
 
     if ($playbackLock === false) {
-        return jukeboxError(
-            'The jukebox is busy. Please try again.'
-        );
+        return jukeboxPlaybackBusyError();
     }
 
     try {
@@ -1940,9 +1980,7 @@ function jukeboxClearQueueApi()
     $playbackLock = jukeboxAcquirePlaybackLock();
 
     if ($playbackLock === false) {
-        return jukeboxError(
-            'The jukebox is busy. Please try again.'
-        );
+        return jukeboxPlaybackBusyError();
     }
 
     try {
@@ -2017,11 +2055,7 @@ function jukeboxStartSharedLockout($seconds)
         'expiresAt' => time() + $seconds
     ];
 
-    return file_put_contents(
-        JUKEBOX_LOCKOUT_FILE,
-        json_encode($data),
-        LOCK_EX
-    ) !== false;
+    return jukeboxAtomicWriteJson(JUKEBOX_LOCKOUT_FILE, $data);
 }
 
 /**

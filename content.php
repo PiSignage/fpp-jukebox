@@ -290,18 +290,16 @@ if (
         );
     }
 
-    file_put_contents(
-        $configFile,
-        json_encode(
-            $newConfig,
-            JSON_PRETTY_PRINT |
-                JSON_UNESCAPED_SLASHES
-        )
-    );
+    require_once __DIR__ . '/api.php';
+    $saveResult = jukeboxSaveAdminConfig($configFile, $newConfig);
 
-    $config = $newConfig;
-
-    $savedMessage = 'Jukebox settings saved.';
+    // Reflect the actual saved configuration, including partial disk errors.
+    $config = jukeboxReadConfig($configFile);
+    if ($saveResult['success']) {
+        $savedMessage = $saveResult['message'];
+    } else {
+        $saveError = $saveResult['message'];
+    }
 }
 
 // Get available Jukebox content
@@ -730,6 +728,12 @@ usort(
             <?= htmlspecialchars($savedMessage) ?>
         </div>
 
+    <?php endif; ?>
+
+    <?php if (!empty($saveError)): ?>
+        <div class="alert alert-danger">
+            <?= htmlspecialchars($saveError) ?>
+        </div>
     <?php endif; ?>
 
     <p class="text-muted">

@@ -9,6 +9,7 @@ final class ApiSandbox
 {
     private string $root;
     private string $apiOrigin;
+    private ?string $secondApiOrigin = null;
     private array $processes = [];
 
     public function __construct()
@@ -35,8 +36,15 @@ final class ApiSandbox
             $adapted = preg_replace('/\bmicrotime\s*\(true\)/', 'jukeboxTestMonotonicTime()', $adapted);
             $adapted = preg_replace('/\busleep\s*\(/', 'jukeboxTestUsleep(', $adapted);
             // Fault injection for queue replacement; the normal path still uses rename().
-            $adapted = str_replace('@rename($temporary, JUKEBOX_QUEUE_FILE)',
-                '@jukeboxTestQueueRename($temporary, JUKEBOX_QUEUE_FILE)', $adapted);
+            $adapted = str_replace('@rename($temporary, $path)',
+                '@jukeboxTestQueueRename($temporary, $path)', $adapted);
+            // Pause one real FPP response while the production lock is held.
+            $needle = "    return [\n        'success' => \$success,\n        'httpCode' => \$httpCode,";
+            $adapted = str_replace($needle, '    jukeboxTestFppResponseBarrier();' . "\n" . $needle,
+                $adapted, $barrierCount);
+            if ($barrierCount !== 1) {
+                throw new RuntimeException('Cannot locate FPP response barrier');
+            }
             file_put_contents($this->root . '/media/plugins/fpp-jukebox/api.php', $adapted);
             if (!copy(__DIR__ . '/../../config/config.php',
                 $this->root . '/media/plugins/fpp-jukebox/config/config.php')) {
@@ -117,12 +125,23 @@ final class ApiSandbox
 
     public function request(string $endpoint, string $method = 'GET', ?array $body = null): array
     {
+        return $this->requestAt($this->apiOrigin, $endpoint, $method, $body);
+    }
+
+    public function secondRequest(string $endpoint, string $method = 'GET', ?array $body = null): array
+    {
+        $this->secondApiOrigin ??= $this->startServer('api-router.php');
+        return $this->requestAt($this->secondApiOrigin, $endpoint, $method, $body);
+    }
+
+    private function requestAt(string $origin, string $endpoint, string $method, ?array $body): array
+    {
         $options = ['method' => $method, 'timeout' => 15, 'ignore_errors' => true];
         if ($body !== null) {
             $options['header'] = "Content-Type: application/json\r\n";
             $options['content'] = json_encode($body, JSON_THROW_ON_ERROR);
         }
-        $response = file_get_contents($this->apiOrigin . '/api/plugin/fpp-jukebox/' . $endpoint, false,
+        $response = file_get_contents($origin . '/api/plugin/fpp-jukebox/' . $endpoint, false,
             stream_context_create(['http' => $options]));
         if ($response === false) {
             throw new RuntimeException('Test API request failed');
@@ -131,6 +150,73 @@ final class ApiSandbox
             throw new RuntimeException('Missing HTTP status');
         }
         return ['status' => (int) $match[1], 'body' => json_decode($response, true, 512, JSON_THROW_ON_ERROR)];
+    }
+
+    /**
+     * Send a real HTTP request to API worker A, pause it inside the FPP
+     * wrapper, then run requests on worker B before releasing A.
+     * Separate PHP processes are supported on both Windows and Linux.
+     */
+    public function overlap(string $endpoint, ?array $body, callable $during): array
+    {
+        $this->secondApiOrigin ??= $this->startServer('api-router.php');
+        foreach (['barrier-arm', 'barrier-reached', 'barrier-release'] as $name) {
+            if (is_file($this->root . '/' . $name)) {
+                unlink($this->root . '/' . $name);
+            }
+        }
+        file_put_contents($this->root . '/barrier-arm', '1');
+
+        $address = substr($this->apiOrigin, strlen('http://'));
+        $socket = stream_socket_client('tcp://' . $address, $errno, $error, 5);
+        if ($socket === false) {
+            throw new RuntimeException('Cannot start overlapping request: ' . $error);
+        }
+        stream_set_timeout($socket, 20);
+        try {
+            $payload = $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR);
+            $request = "POST /api/plugin/fpp-jukebox/$endpoint HTTP/1.1\r\n" .
+                "Host: $address\r\nConnection: close\r\nContent-Type: application/json\r\n" .
+                'Content-Length: ' . strlen($payload) . "\r\n\r\n" . $payload;
+            $offset = 0;
+            while ($offset < strlen($request)) {
+                $written = fwrite($socket, substr($request, $offset));
+                if ($written === false || $written === 0) {
+                    throw new RuntimeException('Cannot send overlapping request');
+                }
+                $offset += $written;
+            }
+
+            $deadline = microtime(true) + 8;
+            while (!is_file($this->root . '/barrier-reached')) {
+                clearstatcache();
+                if (microtime(true) >= $deadline) {
+                    throw new RuntimeException('First API request did not reach the FPP barrier');
+                }
+                usleep(10000);
+            }
+
+            // The assertion/callback runs while worker A is still paused.
+            $other = $during($this);
+            file_put_contents($this->root . '/barrier-release', '1');
+            $raw = stream_get_contents($socket);
+            if ($raw === false || stream_get_meta_data($socket)['timed_out']) {
+                throw new RuntimeException('Overlapping API request timed out');
+            }
+            $parts = explode("\r\n\r\n", $raw, 2);
+            if (count($parts) !== 2 || !preg_match('/^HTTP\/\S+ (\d{3})/', $parts[0], $match)) {
+                throw new RuntimeException('Invalid overlapping HTTP response: ' . $raw);
+            }
+            return [
+                'first' => ['status' => (int) $match[1],
+                    'body' => json_decode($parts[1], true, 512, JSON_THROW_ON_ERROR)],
+                'during' => $other,
+            ];
+        } finally {
+            // Always unblock the API, even when a competing assertion fails.
+            file_put_contents($this->root . '/barrier-release', '1');
+            fclose($socket);
+        }
     }
 
     private function writeJson(string $path, array $value): void

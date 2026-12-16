@@ -205,7 +205,7 @@ final class QueueIntegrityTest extends TestCase
         self::assertFalse($next['queued']);
         self::assertFalse($next['queueEnabled']);
         $this->select('Song A', 200, [$this->command('A'), $this->active('Song A.fseq')]);
-        $this->assertQueue(['Song B']);
+        $this->assertQueue([]);
     }
 
     public function testQueueDisabledDuringStatusCheckPreventsDequeue(): void
@@ -216,7 +216,7 @@ final class QueueIntegrityTest extends TestCase
         $idle['config'] = $this->configuration(['queueEnabled' => false]);
         $result = $this->call('queue/next', [$idle]);
         self::assertFalse($result['queueEnabled']);
-        $this->assertQueue(['Song B']);
+        $this->assertQueue([]);
     }
 
     public function testMalformedQueueIsNotSilentlyOverwrittenAndAdminCanClear(): void

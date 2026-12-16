@@ -31,6 +31,7 @@ let lockoutActive = false;
 let playbackStartTime = null;
 const PLAYBACK_START_TIMEOUT = 10000;
 let playingFromQueue = false;
+let selectionRequestRunning = false;
 let queueRetryTimer = null;
 const QUEUE_RETRY_DELAY = 5000;
 
@@ -369,6 +370,20 @@ function renderSequences(sequences) {
 
 // Play sequence
 async function playSequence(sequence) {
+    // A rapid second tap on this tablet must not overwrite the local
+    // pending selection or issue another playback request.
+    if (selectionRequestRunning) {
+        return;
+    }
+    selectionRequestRunning = true;
+    try {
+        await submitPlaySequence(sequence);
+    } finally {
+        selectionRequestRunning = false;
+    }
+}
+
+async function submitPlaySequence(sequence) {
     if (jukeboxWasAvailable === false) {
         showError('The jukebox is currently unavailable.');
         return;
