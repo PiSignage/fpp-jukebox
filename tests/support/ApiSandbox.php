@@ -55,6 +55,13 @@ final class ApiSandbox
         }
         $adapted = preg_replace('/\bdate\s*\(/', 'jukeboxTestDate(', $adapted);
         $adapted = preg_replace('/\btime\s*\(/', 'jukeboxTestTime(', $adapted);
+        // Explicitly resolve the lock inside this sandbox. PHP's command-line
+        // sys_temp_dir setting is not reliable for all Windows runner paths.
+        // Keep fopen/flock unchanged: both workers still use a real file lock.
+        $adapted = str_replace('sys_get_temp_dir()', 'jukeboxTestTempDir()', $adapted, $lockPathCount);
+        if ($lockPathCount !== 1) {
+            throw new RuntimeException('Cannot isolate the playback lock path');
+        }
         // Verification delays are deterministic in the test-only copy.
         $adapted = preg_replace('/\bmicrotime\s*\(true\)/', 'jukeboxTestMonotonicTime()', $adapted);
         $adapted = preg_replace('/\busleep\s*\(/', 'jukeboxTestUsleep(', $adapted);
@@ -69,6 +76,17 @@ final class ApiSandbox
             throw new RuntimeException('Cannot locate FPP response barrier');
         }
         return $adapted;
+    }
+
+    public function playbackLockFile(): string
+    {
+        return $this->root . '/tmp/fpp-jukebox-playback.lock';
+    }
+
+    public function apiLog(): string
+    {
+        $path = $this->root . '/api-router.php.log';
+        return is_file($path) ? (string) file_get_contents($path) : '';
     }
 
     public function setClock(string $isoTime): void
@@ -205,7 +223,7 @@ final class ApiSandbox
             while (!is_file($this->root . '/barrier-reached')) {
                 clearstatcache();
                 if (microtime(true) >= $deadline) {
-                    throw new RuntimeException('First API request did not reach the FPP barrier');
+                    throw new RuntimeException('First API request did not reach the FPP barrier: ' . $this->apiLog());
                 }
                 usleep(10000);
             }

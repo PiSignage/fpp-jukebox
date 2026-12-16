@@ -45,6 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files -z -- '*.php' | xargs -0 -n 1 php -l
+      - name: Verify isolated playback lock
+        run: composer run-script --timeout=0 test -- --filter testPlaybackLockIsSandboxedAndSharedBetweenWorkers
       - name: Run PHP regression suite
         run: composer run-script --timeout=0 test
 

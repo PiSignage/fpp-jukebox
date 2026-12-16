@@ -21,5 +21,8 @@ final class ApiSourceAdapterTest extends TestCase
         self::assertStringContainsString($origin . '/api/', $adapted);
         self::assertStringContainsString('@jukeboxTestQueueRename($temporary, $path)', $adapted);
         self::assertStringContainsString('jukeboxTestMonotonicTime()', $adapted);
+        self::assertSame(1, substr_count($adapted, 'jukeboxTestTempDir()'));
+        self::assertStringNotContainsString('sys_get_temp_dir()', $adapted);
+        self::assertStringContainsString('flock($handle, LOCK_EX | LOCK_NB)', $adapted);
     }
 }

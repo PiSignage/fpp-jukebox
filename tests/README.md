@@ -405,3 +405,18 @@ is not a substitute for testing differences in FPP versions, file formats,
 filesystem behaviour and browser timing. In particular, queue progression
 still relies on a connected touchscreen, and an accepted but unverified FPP
 command could start later than the verification window.
+
+### Hosted Windows lock isolation
+
+The initial Windows CI run returned HTTP 503 for playback mutations before
+the mock FPP server received any request. The sandbox now explicitly
+redirects the production lock's temporary-directory lookup in the copied
+API to its own temporary directory, avoiding dependence on a child PHP
+process's `sys_temp_dir` resolution. Production `fopen` and `flock` code
+remains unchanged.
+
+`HarnessTest::testPlaybackLockIsSandboxedAndSharedBetweenWorkers` checks
+that the actual lock file exists in the sandbox, that both worker processes
+reject a mutation while the test process holds the same lock, and that
+queue clearing works normally when it is released. CI runs this preflight
+before the full PHP suite to report lock isolation failures directly.

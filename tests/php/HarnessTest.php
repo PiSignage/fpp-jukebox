@@ -59,6 +59,39 @@ final class HarnessTest extends TestCase
         self::assertSame([], $this->sandbox->requests());
     }
 
+    public function testPlaybackLockIsSandboxedAndSharedBetweenWorkers(): void
+    {
+        $first = $this->sandbox->request('queue/clear', 'POST');
+        self::assertSame(200, $first['status'], $this->sandbox->apiLog());
+        self::assertTrue($first['body']['success']);
+
+        $path = $this->sandbox->playbackLockFile();
+        self::assertFileExists($path, 'The real API must create its lock inside the sandbox');
+        $handle = fopen($path, 'r+');
+        self::assertIsResource($handle);
+
+        $this->sandbox->queue([['sequence' => 'Smoke-Test', 'title' => 'Smoke Test', 'artwork' => '']]);
+        try {
+            self::assertTrue(flock($handle, LOCK_EX | LOCK_NB), 'Acquire the same real lock from the test process');
+            foreach ([
+                $this->sandbox->request('queue/clear', 'POST'),
+                $this->sandbox->secondRequest('queue/clear', 'POST'),
+            ] as $response) {
+                self::assertSame(503, $response['status'], $this->sandbox->apiLog());
+                self::assertFalse($response['body']['success']);
+            }
+            self::assertSame(1, $this->sandbox->request('queue')['body']['queueLength']);
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+
+        self::assertSame(200, $this->sandbox->secondRequest('queue/clear', 'POST')['status'],
+            $this->sandbox->apiLog());
+        self::assertSame(0, $this->sandbox->request('queue')['body']['queueLength']);
+        self::assertSame([], $this->sandbox->requests());
+    }
+
     public function testDirectPlaybackCallsMockAndRecordsPlay(): void
     {
         $this->sandbox->config(['enabled' => true, 'queueEnabled' => false,

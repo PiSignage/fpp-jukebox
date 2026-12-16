@@ -23,6 +23,12 @@ function json(array $data): string
     return json_encode($data, JSON_THROW_ON_ERROR);
 }
 
+// Keep the real playback lock inside this test's directory on every runner.
+function jukeboxTestTempDir(): string
+{
+    return getenv('JUKEBOX_TEST_ROOT') . '/tmp';
+}
+
 function jukeboxTestTime(): int
 {
     return (int) file_get_contents(getenv('JUKEBOX_TEST_ROOT') . '/clock.txt');
