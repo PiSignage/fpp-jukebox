@@ -516,46 +516,56 @@ function jukeboxMediaUrl($relativePath)
  * --------------------------------------------------------------------------
  */
 
+/**
+ * A failed or invalid status response must not be interpreted as idle.
+ */
+function jukeboxReadFppStatus($timeout = 2)
+{
+    $result = jukeboxFppRequest('http://127.0.0.1/api/fppd/status', $timeout);
+    if (!$result['success']) {
+        return null;
+    }
+
+    $status = json_decode($result['response'], true);
+    if (
+        !is_array($status) ||
+        !is_string($status['status_name'] ?? null) ||
+        trim($status['status_name']) === ''
+    ) {
+        return null;
+    }
+
+    $status['status_name'] = strtolower(trim($status['status_name']));
+    return $status;
+}
+
 function jukeboxIsPlaying()
 {
-    $url = 'http://127.0.0.1/api/fppd/status';
+    $status = jukeboxReadFppStatus();
+    return $status === null ? null : $status['status_name'] !== 'idle';
+}
 
-    $context =
-        stream_context_create(
-            array(
-                'http' => array(
-                    'method' => 'GET',
-                    'timeout' => 2,
-                    'ignore_errors' => true
-                )
-            )
-        );
-
-    $response =
-        @file_get_contents(
-            $url,
-            false,
-            $context
-        );
-
-    if ($response === false) {
-        return false;
+/**
+ * Preserve the distinction between active guest playback, background,
+ * confirmed idle and unavailable status for command/queue decisions.
+ */
+function jukeboxPlaybackState()
+{
+    $playing = jukeboxIsPlaying();
+    if ($playing === null) {
+        return null;
+    }
+    if (!$playing) {
+        return 'idle';
     }
 
-    $status =
-        json_decode(
-            $response,
-            true
-        );
+    $background = jukeboxIsBackgroundPlaying();
+    return $background === null ? null : ($background ? 'background' : 'guest');
+}
 
-    if (!is_array($status)) {
-        return false;
-    }
-
-    return (
-        isset($status['status_name']) &&
-        $status['status_name'] !== 'idle'
-    );
+function jukeboxPlaybackStatusError()
+{
+    return jukeboxError('Unable to retrieve FPP playback status. Please try again.', 503);
 }
 
 // Get playback status
@@ -576,63 +586,26 @@ function jukeboxGetStatus()
         $enabled &&
         $scheduled;
 
-    /*
-     * Existing playback status.
-     *
-     * Keep your existing code here that
-     * determines whether FPP is playing.
-     */
-    $url = 'http://127.0.0.1/api/fppd/status';
+    $status = jukeboxReadFppStatus();
+    if ($status === null) {
+        return jukeboxPlaybackStatusError();
+    }
 
-    $context = stream_context_create(array(
-        'http' => array(
-            'method' => 'GET',
-            'timeout' => 2,
-            'ignore_errors' => true
-        )
-    ));
-
-    $response = @file_get_contents(
-        $url,
-        false,
-        $context
-    );
-
-    $playing = false;
-    $statusName = 'idle';
-    $playlist = null;
-    $backgroundPlaying = false;
+    $statusName = $status['status_name'];
+    $playing = $statusName !== 'idle';
+    $playlist = $status['current_playlist']['playlist'] ?? null;
+    $backgroundPlaying = jukeboxStatusIsBackgroundPlaying($config, $status);
+    $contentType = $config['contentType'] ?? 'sequence';
+    $contentFilename = jukeboxReportedContentFilename($status, $contentType);
 
     $millisecondsElapsed = null;
     $secondsRemaining = null;
-
-    if ($response !== false) {
-
-        $status = json_decode(
-            $response,
-            true
-        );
-
-        if (is_array($status)) {
-            if (isset($status['status_name'])) {
-                $statusName = $status['status_name'];
-                $playing = $statusName !== 'idle';
-                $playlist = $status['current_playlist']['playlist'] ?? null;
-                $backgroundPlaying = jukeboxStatusIsBackgroundPlaying($config, $status);
-            }
-
-            // Playback timing
-            if ($statusName === 'playing') {
-                if (isset($status['milliseconds_elapsed'])) {
-                    $millisecondsElapsed =
-                        (int) $status['milliseconds_elapsed'];
-                }
-
-                if (isset($status['seconds_remaining'])) {
-                    $secondsRemaining =
-                        (int) $status['seconds_remaining'];
-                }
-            }
+    if ($statusName === 'playing') {
+        if (isset($status['milliseconds_elapsed'])) {
+            $millisecondsElapsed = (int) $status['milliseconds_elapsed'];
+        }
+        if (isset($status['seconds_remaining'])) {
+            $secondsRemaining = (int) $status['seconds_remaining'];
         }
     }
 
@@ -645,6 +618,7 @@ function jukeboxGetStatus()
         'statusName' => $statusName,
         'playlist' => $playlist,
         'backgroundPlaying' => $backgroundPlaying,
+        'contentFilename' => $contentFilename,
         // 'fppStatus' => $status,
         'milliseconds_elapsed' => $millisecondsElapsed,
         'seconds_remaining' => $secondsRemaining,
@@ -761,12 +735,22 @@ function jukeboxPlay()
             );
         }
 
-        // Queue selected sequence if something is already playing.
-        if (
-            !empty($config['queueEnabled']) &&
-            jukeboxIsPlaying() &&
-            !jukeboxIsBackgroundPlaying()
-        ) {
+        $contentType = $config['contentType'] ?? 'sequence';
+        $backgroundType = $config['backgroundType'] ?? 'sequence';
+        $hasBackground = !empty($config['backgroundSequence']);
+        $insert = $contentType === 'video' ||
+            ($hasBackground && $backgroundType === 'playlist');
+
+        $playbackState = null;
+        if (!empty($config['queueEnabled']) || $insert) {
+            $playbackState = jukeboxPlaybackState();
+            if ($playbackState === null) {
+                return jukeboxPlaybackStatusError();
+            }
+        }
+
+        // Queue selected sequence if a guest item is already playing.
+        if (!empty($config['queueEnabled']) && $playbackState === 'guest') {
             $queueLimit =
                 max(
                     1,
@@ -851,28 +835,12 @@ function jukeboxPlay()
             );
         }
 
-        $contentType =
-            $config['contentType']
-            ?? 'sequence';
-
-        // Start jukebox sequence
-        $backgroundType =
-            $config['backgroundType']
-            ?? 'sequence';
-
-        // Check whether a background is actually configured.
-        $hasBackground = !empty($config['backgroundSequence']);
-
         // Inserted content must stop an existing guest selection before
         // replacement when queueing is disabled. Leave the background alone.
-        $insert = $contentType === 'video' ||
-            ($hasBackground && $backgroundType === 'playlist');
-
         if (
             $insert &&
             empty($config['queueEnabled']) &&
-            jukeboxIsPlaying() &&
-            !jukeboxIsBackgroundPlaying()
+            $playbackState === 'guest'
         ) {
             $result = jukeboxFppRequest('http://127.0.0.1/api/playlists/stop');
             if (!$result['success']) {
@@ -953,9 +921,9 @@ function jukeboxGetConfig()
  * @return array
  */
 
-function jukeboxError($message)
+function jukeboxError($message, $httpCode = 400)
 {
-    http_response_code(400);
+    http_response_code($httpCode);
 
     return json(array(
         'success' => false,
@@ -970,12 +938,12 @@ function jukeboxError($message)
  *
  * @return array
  */
-function jukeboxFppRequest($url)
+function jukeboxFppRequest($url, $timeout = 5)
 {
     $context = stream_context_create([
         'http' => [
             'method' => 'GET',
-            'timeout' => 5,
+            'timeout' => $timeout,
             'ignore_errors' => true
         ]
     ]);
@@ -1060,6 +1028,27 @@ function jukeboxReleasePlaybackLock($handle)
 }
 
 /**
+ * The filename used to verify playback and identify guest content to clients.
+ * Do not trust a stale video filename or a contradictory sequence report.
+ */
+function jukeboxReportedContentFilename($status, $contentType)
+{
+    if ($contentType === 'video') {
+        return ($status['media_playing'] ?? true) === true
+            ? jukeboxFilenameFromPath($status['current_song'] ?? '') : '';
+    }
+
+    $playlist = jukeboxFilenameFromPath($status['current_playlist']['playlist'] ?? '');
+    $sequence = jukeboxFilenameFromPath($status['current_sequence'] ?? '');
+    if ($sequence !== '' &&
+        preg_replace('/\.fseq$/i', '', $sequence) !== preg_replace('/\.fseq$/i', '', $playlist)) {
+        return '';
+    }
+
+    return $playlist;
+}
+
+/**
  * Verify that FPP has started playback.
  *
  * Checks FPP status repeatedly to allow
@@ -1076,66 +1065,33 @@ function jukeboxVerifyPlayback(
     $contentType = 'sequence'
 ) {
     $expectedSequence = jukeboxFilenameFromPath($expectedSequence);
-
-    // Remove .fseq for consistent comparison.
-    $expectedName = preg_replace(
-        '/\.fseq$/i',
-        '',
-        $expectedSequence
-    );
-
-    $statusUrl = 'http://127.0.0.1/api/fppd/status';
+    $expectedName = $contentType === 'video' ? $expectedSequence :
+        preg_replace('/\.fseq$/i', '', $expectedSequence);
 
     $intervalMs = 250;
-    $startTime = microtime(true);
+    $deadline = microtime(true) + $timeoutMs / 1000;
 
     do {
-        $result = jukeboxFppRequest($statusUrl);
+        $remaining = $deadline - microtime(true);
+        if ($remaining <= 0) {
+            break;
+        }
 
-        if ($result['success']) {
-            $status = json_decode(
-                $result['response'],
-                true
-            );
-
-            if (is_array($status)) {
-                $statusName = strtolower(
-                    trim($status['status_name'] ?? '')
-                );
-
-                if ($contentType === 'video') {
-                    // Videos are reported in current_song.
-                    $currentName = jukeboxFilenameFromPath(
-                        $status['current_song'] ?? ''
-                    );
-
-                    $expectedName = jukeboxFilenameFromPath($expectedSequence);
-                } else {
-                    // Sequences are reported in current_playlist.
-                    $currentPlaylist = jukeboxFilenameFromPath(
-                        $status['current_playlist']['playlist'] ?? ''
-                    );
-
-                    $currentName = preg_replace(
-                        '/\.fseq$/i',
-                        '',
-                        $currentPlaylist
-                    );
-                }
-
-                if (
-                    $statusName === 'playing' &&
-                    $currentName === $expectedName
-                ) {
-                    return true;
-                }
+        $status = jukeboxReadFppStatus(min(2, $remaining));
+        if ($status !== null && $status['status_name'] === 'playing') {
+            $filename = jukeboxReportedContentFilename($status, $contentType);
+            $currentName = $contentType === 'video' ? $filename :
+                preg_replace('/\.fseq$/i', '', $filename);
+            if ($filename !== '' && $currentName === $expectedName) {
+                return true;
             }
         }
 
-        usleep($intervalMs * 1000);
-    } while (
-        (microtime(true) - $startTime) * 1000 < $timeoutMs
-    );
+        $remaining = $deadline - microtime(true);
+        if ($remaining > 0) {
+            usleep(max(1, (int) ceil(min($intervalMs * 1000, $remaining * 1000000))));
+        }
+    } while (microtime(true) < $deadline);
 
     error_log(
         'FPP Jukebox: Playback verification failed. ' .
@@ -1630,21 +1586,14 @@ function jukeboxPlayNextQueued()
             ));
         }
 
-        /*
-        * Check that FPP is actually idle before
-        * starting another queued sequence.
-        */
-        if (
-            jukeboxIsPlaying() &&
-            !jukeboxIsBackgroundPlaying()
-        ) {
+        // An unavailable status is not proof that FPP is idle.
+        $playbackState = jukeboxPlaybackState();
+        if ($playbackState === null) {
+            return jukeboxPlaybackStatusError();
+        }
 
-            // return jukeboxError(
-            //     'FPP is still playing.'
-            // );
-            // Another table may already have started
-            // the next queued song.
-            // Do not remove another item from the queue.
+        if ($playbackState === 'guest') {
+            // Another tablet may already have started the next queued song.
             return json(array(
                 'success' => true,
                 'queued' => false,
@@ -1719,9 +1668,10 @@ function jukeboxPlayNextQueued()
                 $next
             );
 
-            jukeboxSaveQueue(
-                $queue
-            );
+            if (!jukeboxSaveQueue($queue)) {
+                error_log('FPP Jukebox: Unable to restore failed queued selection.');
+                return jukeboxError('Unable to restore the queued selection after playback failed.');
+            }
 
             return jukeboxError(
                 $contentType === 'video'
@@ -1894,26 +1844,12 @@ function jukeboxIsBackgroundPlaying()
         return false;
     }
 
-    $url = 'http://127.0.0.1/api/fppd/status';
-
-    $context = stream_context_create(array(
-        'http' => array(
-            'method' => 'GET',
-            'timeout' => 2,
-            'ignore_errors' => true
-        )
-    ));
-
-    $response = @file_get_contents($url, false, $context);
-
-    if ($response === false) {
-        return false;
+    $status = jukeboxReadFppStatus();
+    if ($status === null) {
+        return null;
     }
 
-    return jukeboxStatusIsBackgroundPlaying(
-        $config,
-        json_decode($response, true)
-    );
+    return jukeboxStatusIsBackgroundPlaying($config, $status);
 }
 
 /**

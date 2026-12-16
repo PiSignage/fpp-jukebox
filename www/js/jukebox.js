@@ -31,6 +31,8 @@ let lockoutActive = false;
 let playbackStartTime = null;
 const PLAYBACK_START_TIMEOUT = 10000;
 let playingFromQueue = false;
+let queueRetryTimer = null;
+const QUEUE_RETRY_DELAY = 5000;
 
 let statusFailureCount = 0;
 const MAX_STATUS_FAILURES = 3;
@@ -97,7 +99,7 @@ async function getJukeboxStatus() {
 
         const data = await response.json();
 
-        if (!data.success) {
+        if (!data.success || typeof data.playing !== 'boolean') {
             throw new Error(
                 data.message || 'Invalid status response.'
             );
@@ -603,6 +605,23 @@ function monitorPlayback() {
         );
 }
 
+// Use the reported content filename rather than a change of playlist label.
+function jukeboxPlaybackFilename(status) {
+    const filename = status.contentFilename ?? status.playlist;
+    return typeof filename === 'string' ? filename.split('/').pop() : '';
+}
+
+function jukeboxPlaybackMatchesSelection(status, selection) {
+    if (!status.playing || status.backgroundPlaying === true || !selection?.id) {
+        return false;
+    }
+
+    const filename = jukeboxPlaybackFilename(status);
+    const normalise = value => value.replace(/\.fseq$/i, '');
+    return filename !== '' &&
+        normalise(filename) === normalise(String(selection.id));
+}
+
 // Check playback status
 async function checkPlaybackStatus() {
     // Prevent overlapping API requests.
@@ -644,23 +663,11 @@ async function checkPlaybackStatus() {
 
         // We are waiting for the jukebox song to take over.
         if (!playbackStarted) {
-            /*
-             * The playlist has changed from whatever was
-             * playing before the jukebox song started.
-             *
-             * Therefore the jukebox song has now taken over.
-             */
+            // A different playlist is not sufficient evidence that the
+            // requested guest selection actually started.
             if (
-                data.playing &&
-                data.backgroundPlaying !== true &&
-                typeof data.playlist === 'string' &&
-                data.playlist !== '' &&
-                (
-                    (currentPlaylist !== null && data.playlist !== currentPlaylist) ||
-                    (currentPlaylist === null &&
-                        data.playlist.replace(/\.fseq$/i, '') ===
-                        String(currentSequence.id || '').replace(/\.fseq$/i, ''))
-                )
+                jukeboxPlaybackMatchesSelection(data, currentSequence) &&
+                (!data.statusName || data.statusName === 'playing')
             ) {
                 console.log(
                     'Jukebox sequence has taken over:',
@@ -753,8 +760,7 @@ async function checkPlaybackStatus() {
          * or another playlist has taken over.
          */
         if (
-            data.backgroundPlaying === true ||
-            data.playlist !== currentPlaylist
+            !jukeboxPlaybackMatchesSelection(data, currentSequence)
         ) {
             console.log(
                 'Jukebox sequence finished.'
@@ -830,8 +836,23 @@ async function checkPlaybackStatus() {
     }
 }
 
+// Retry only temporary status failures, not a permanently rejected file.
+function scheduleQueueRetry() {
+    clearTimeout(queueRetryTimer);
+    queueRetryTimer = setTimeout(async function () {
+        queueRetryTimer = null;
+        if (currentSequence !== null || jukeboxWasAvailable === false) {
+            return;
+        }
+        await handlePlaybackFinished();
+    }, QUEUE_RETRY_DELAY);
+}
+
 // Playback finished
 async function handlePlaybackFinished(status) {
+    clearTimeout(queueRetryTimer);
+    queueRetryTimer = null;
+    let retryQueue = false;
     console.log(
         'Jukebox sequence finished.'
     );
@@ -875,6 +896,7 @@ async function handlePlaybackFinished(status) {
                     }
                 );
 
+            retryQueue = response.status === 503;
             const data = await response.json();
 
             // The window may have ended while this request was in flight.
@@ -1001,6 +1023,13 @@ async function handlePlaybackFinished(status) {
      */
     playingFromQueue = false;
 
+    // The backend preserved the queue on an unavailable FPP status.
+    // Retry after the recovery check, unless another guest item took over.
+    if (retryQueue) {
+        currentSequence = null;
+        scheduleQueueRetry();
+    }
+
     // Lockout is still active
     if (lockoutRemaining > 0) {
         showLockoutScreen(
@@ -1015,6 +1044,8 @@ async function handlePlaybackFinished(status) {
 }
 
 async function finishUnavailablePlayback(status, queueAlreadyCleared = false) {
+    clearTimeout(queueRetryTimer);
+    queueRetryTimer = null;
     clearInterval(statusTimer);
     currentSequence = null;
     currentPlaylist = null;
@@ -2094,6 +2125,7 @@ async function detectInitialPlayback() {
 
         if (
             !statusData.success ||
+            typeof statusData.playing !== 'boolean' ||
             !configData.success ||
             !sequencesData.success
         ) {
@@ -2106,6 +2138,7 @@ async function detectInitialPlayback() {
         // logic, including standalone video playback. Older APIs may not
         // supply the flag, so retain their sequence/playlist comparison.
         const currentPlaylist = statusData.playlist;
+        const currentFilename = jukeboxPlaybackFilename(statusData);
         const backgroundType = configData.config.backgroundType || 'sequence';
         const backgroundItem = configData.config.backgroundSequence || '';
 
@@ -2137,7 +2170,7 @@ async function detectInitialPlayback() {
         }
 
         // Nothing is currently playing.
-        if (!statusData.playing || !currentPlaylist) {
+        if (!statusData.playing || (!currentPlaylist && !currentFilename)) {
             console.log('Initial playback: idle');
 
             return {
@@ -2156,7 +2189,7 @@ async function detectInitialPlayback() {
          * filename.fseq and filename match.
          */
         const normalisedCurrentPlaylist =
-            currentPlaylist.replace(
+            currentFilename.replace(
                 /\.fseq$/i,
                 ''
             );

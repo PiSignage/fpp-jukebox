@@ -31,6 +31,9 @@ final class ApiSandbox
             }
             $adapted = preg_replace('/\bdate\s*\(/', 'jukeboxTestDate(', $adapted);
             $adapted = preg_replace('/\btime\s*\(/', 'jukeboxTestTime(', $adapted);
+            // Verification delays are deterministic in the test-only copy.
+            $adapted = preg_replace('/\bmicrotime\s*\(true\)/', 'jukeboxTestMonotonicTime()', $adapted);
+            $adapted = preg_replace('/\busleep\s*\(/', 'jukeboxTestUsleep(', $adapted);
             file_put_contents($this->root . '/media/plugins/fpp-jukebox/api.php', $adapted);
             if (!copy(__DIR__ . '/../../config/config.php',
                 $this->root . '/media/plugins/fpp-jukebox/config/config.php')) {

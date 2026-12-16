@@ -33,6 +33,18 @@ function jukeboxTestDate(string $format, ?int $timestamp = null): string
     return date($format, $timestamp ?? jukeboxTestTime());
 }
 
+// Request-local clock: verification sleeps advance virtual time, not wall time.
+$jukeboxTestElapsedMicroseconds = 0;
+function jukeboxTestMonotonicTime(): float
+{
+    return $GLOBALS['jukeboxTestElapsedMicroseconds'] / 1000000;
+}
+
+function jukeboxTestUsleep(int $microseconds): void
+{
+    $GLOBALS['jukeboxTestElapsedMicroseconds'] += $microseconds;
+}
+
 $settings = [
     'mediaDirectory' => $root . '/media',
     'configDirectory' => $root . '/media/config',

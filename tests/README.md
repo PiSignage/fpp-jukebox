@@ -212,3 +212,37 @@ does not run real FPP playback, guarantee background resumption, or
 validate the precise stop/insert semantics on different FPP versions.
 Those checks require a device. In particular, direct sequence starts
 retain the existing behaviour with standalone sequence/video backgrounds.
+
+## Stage 4.3 playback verification and recovery
+
+`PlaybackRecoveryTest.php` covers rejected start and stop commands,
+invalid or unavailable FPP status, delayed verification, contradictory
+filenames, video media state, verification timeouts, lockout release,
+play counts and queue restoration/retry. An HTTP 503 or invalid status
+is no longer interpreted as idle: status and status-dependent playback
+requests return a temporary error without starting/stopping playback or
+removing queued items. Direct starts with queueing disabled retain their
+existing intentional replacement behaviour.
+
+The status endpoint also provides `contentFilename` (the same reported
+filename used by server verification). The browser checks the requested
+content ID rather than treating any playlist change as proof of playback.
+`playback-recovery.test.cjs` tests status recovery, actual video filenames,
+same-name playback, and a five-second retry when queue-next returns 503.
+A failed playback command (400) is not automatically retried indefinitely;
+its restored queue entry can be removed by the administrator or retried by
+another legitimate queue advance.
+
+The test-only API copy adapts `microtime(true)` and `usleep` to a
+request-local virtual verification clock. This keeps the production
+three-second verification budget and 250-millisecond polling interval
+while allowing timeout tests to execute without real sleeps. Network
+delays and device playback duration still require real-device testing.
+
+A verification failure cannot establish that FPP will never start a
+previously accepted command later. Queue restoration retains the existing
+behaviour; real-device testing remains important for that edge case.
+
+If Composer's default five-minute script limit is reached, use
+`composer run-script --timeout=0 test` or run PHPUnit directly
+(`vendor\\bin\\phpunit.bat` on Windows).
