@@ -105,12 +105,6 @@ if ($path === $prefix . 'admin/save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     return;
 }
 
-// Stage 3 is intentionally not registered in the production router.
-if ($path === $prefix . 'queue/advance-test' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    echo jukeboxProcessAdvanceQueue();
-    return;
-}
-
 foreach (getEndpointsfppJukebox() as $endpoint) {
     if ($path === $prefix . $endpoint['endpoint'] &&
         $_SERVER['REQUEST_METHOD'] === $endpoint['method']) {
