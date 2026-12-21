@@ -7,7 +7,7 @@ require_once __DIR__ . '/../../api.php';
 
 final class SeamlessQueuePlanningTest extends TestCase
 {
-    private static function config(): array
+    private static function planningConfig(): array
     {
         return [
             'enabled' => true, 'queueEnabled' => true, 'scheduleEnabled' => false,
@@ -21,7 +21,7 @@ final class SeamlessQueuePlanningTest extends TestCase
         ];
     }
 
-    private static function status(): array
+    private static function planningStatus(): array
     {
         return [
             'status_name' => 'playing',
@@ -31,7 +31,7 @@ final class SeamlessQueuePlanningTest extends TestCase
         ];
     }
 
-    private static function queue(): array
+    private static function planningQueue(): array
     {
         return [
             ['sequence' => 'Song B', 'title' => 'B', 'artwork' => 'images/b.png'],
@@ -49,10 +49,10 @@ final class SeamlessQueuePlanningTest extends TestCase
     /** @dataProvider eligibleTimings */
     public function testPlansOnlyTheFifoHeadWithoutChangingInputs($seconds): void
     {
-        $config = self::config();
-        $status = self::status();
+        $config = self::planningConfig();
+        $status = self::planningStatus();
         $status['seconds_remaining'] = $seconds;
-        $queue = self::queue();
+        $queue = self::planningQueue();
         $originalQueue = $queue;
 
         self::assertSame([
@@ -75,71 +75,71 @@ final class SeamlessQueuePlanningTest extends TestCase
     /** @dataProvider ineligibleTimings */
     public function testRejectsInvalidOrOutOfWindowTiming($seconds): void
     {
-        $status = self::status();
+        $status = self::planningStatus();
         $status['seconds_remaining'] = $seconds;
-        self::assertNull(jukeboxAdvanceQueuePlan(self::config(), $status, self::queue()));
+        self::assertNull(jukeboxAdvanceQueuePlan(self::planningConfig(), $status, self::planningQueue()));
     }
 
     public static function blockedCases(): iterable
     {
-        yield 'jukebox disabled' => [['enabled' => false], [], self::queue()];
-        yield 'queue disabled' => [['queueEnabled' => false], [], self::queue()];
-        yield 'schedule unavailable' => [['scheduleEnabled' => true, 'schedules' => []], [], self::queue()];
-        yield 'no background' => [['backgroundSequence' => ''], [], self::queue()];
-        yield 'sequence background' => [['backgroundType' => 'sequence'], [], self::queue()];
-        yield 'video background' => [['backgroundType' => 'video'], [], self::queue()];
-        yield 'unknown content type' => [['contentType' => 'unknown'], [], self::queue()];
-        yield 'background playing' => [[], ['current_playlist' => ['playlist' => 'Background']], self::queue()];
-        yield 'idle' => [[], ['status_name' => 'idle'], self::queue()];
-        yield 'paused' => [[], ['status_name' => 'paused'], self::queue()];
-        yield 'global pause' => [[], ['global_pause' => ['active' => true]], self::queue()];
+        yield 'jukebox disabled' => [['enabled' => false], [], self::planningQueue()];
+        yield 'queue disabled' => [['queueEnabled' => false], [], self::planningQueue()];
+        yield 'schedule unavailable' => [['scheduleEnabled' => true, 'schedules' => []], [], self::planningQueue()];
+        yield 'no background' => [['backgroundSequence' => ''], [], self::planningQueue()];
+        yield 'sequence background' => [['backgroundType' => 'sequence'], [], self::planningQueue()];
+        yield 'video background' => [['backgroundType' => 'video'], [], self::planningQueue()];
+        yield 'unknown content type' => [['contentType' => 'unknown'], [], self::planningQueue()];
+        yield 'background playing' => [[], ['current_playlist' => ['playlist' => 'Background']], self::planningQueue()];
+        yield 'idle' => [[], ['status_name' => 'idle'], self::planningQueue()];
+        yield 'paused' => [[], ['status_name' => 'paused'], self::planningQueue()];
+        yield 'global pause' => [[], ['global_pause' => ['active' => true]], self::planningQueue()];
         yield 'unrelated media' => [[], ['current_playlist' => ['playlist' => 'External.fseq'],
-            'current_sequence' => 'External.fseq'], self::queue()];
-        yield 'contradictory report' => [[], ['current_sequence' => 'External.fseq'], self::queue()];
-        yield 'named playlist' => [[], ['current_playlist' => ['playlist' => 'Song A.fseq', 'generated' => false]], self::queue()];
+            'current_sequence' => 'External.fseq'], self::planningQueue()];
+        yield 'contradictory report' => [[], ['current_sequence' => 'External.fseq'], self::planningQueue()];
+        yield 'named playlist' => [[], ['current_playlist' => ['playlist' => 'Song A.fseq', 'generated' => false]], self::planningQueue()];
         yield 'empty queue' => [[], [], []];
         yield 'unreadable queue' => [[], [], null];
-        yield 'malformed queue' => [[], [], ['item' => self::queue()[0]]];
-        yield 'invalid FIFO head' => [[], [], [['sequence' => '../Song B'], self::queue()[1]]];
-        yield 'malformed details' => [[], [], [['sequence' => 'Song B', 'title' => [], 'artwork' => ''], self::queue()[1]]];
-        yield 'unconfigured head' => [[], [], [['sequence' => 'Unknown', 'title' => 'Unknown', 'artwork' => ''], self::queue()[1]]];
+        yield 'malformed queue' => [[], [], ['item' => self::planningQueue()[0]]];
+        yield 'invalid FIFO head' => [[], [], [['sequence' => '../Song B'], self::planningQueue()[1]]];
+        yield 'malformed details' => [[], [], [['sequence' => 'Song B', 'title' => [], 'artwork' => ''], self::planningQueue()[1]]];
+        yield 'unconfigured head' => [[], [], [['sequence' => 'Unknown', 'title' => 'Unknown', 'artwork' => ''], self::planningQueue()[1]]];
         yield 'disabled head' => [['sequences' => [
             ['sequence' => 'Song A', 'enabled' => true],
             ['sequence' => 'Song B', 'enabled' => false],
             ['sequence' => 'Song C', 'enabled' => true],
-        ]], [], self::queue()];
+        ]], [], self::planningQueue()];
         yield 'disabled current song' => [['sequences' => [
             ['sequence' => 'Song A', 'enabled' => false],
             ['sequence' => 'Song B', 'enabled' => true],
-        ]], [], self::queue()];
+        ]], [], self::planningQueue()];
     }
 
     /** @dataProvider blockedCases */
     public function testIneligibleStateDoesNotProduceAPlan(array $configChanges, array $statusChanges, $queue): void
     {
         self::assertNull(jukeboxAdvanceQueuePlan(
-            array_replace(self::config(), $configChanges),
-            array_replace(self::status(), $statusChanges),
+            array_replace(self::planningConfig(), $configChanges),
+            array_replace(self::planningStatus(), $statusChanges),
             $queue
         ));
     }
 
     public function testUnavailableStatusDoesNotProduceAPlan(): void
     {
-        self::assertNull(jukeboxAdvanceQueuePlan(self::config(), null, self::queue()));
+        self::assertNull(jukeboxAdvanceQueuePlan(self::planningConfig(), null, self::planningQueue()));
     }
 
     public function testSameSongCanBeNextWhenAlreadyInTheQueue(): void
     {
         $queue = [['sequence' => 'Song A', 'title' => 'A', 'artwork' => '']];
-        $plan = jukeboxAdvanceQueuePlan(self::config(), self::status(), $queue);
+        $plan = jukeboxAdvanceQueuePlan(self::planningConfig(), self::planningStatus(), $queue);
         self::assertNotNull($plan);
         self::assertSame($queue[0], $plan['next']);
     }
 
     public function testVideoPlanningPreservesExtensionAndSpaces(): void
     {
-        $config = array_replace(self::config(), [
+        $config = array_replace(self::planningConfig(), [
             'contentType' => 'video',
             'sequences' => [
                 ['sequence' => 'Video A.mp4', 'enabled' => true],
