@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - development/regression-tests
+      - development/seamless-queue
   pull_request:
     branches:
       - main

@@ -1662,6 +1662,12 @@ usort(
 
             <div class="card-body">
                 <div
+                    id="adminQueuePending"
+                    class="alert alert-warning d-none"
+                    role="status">
+                </div>
+
+                <div
                     id="adminQueueEmpty"
                     class="text-muted">
                     The queue is currently empty.
@@ -2056,6 +2062,21 @@ usort(
                     count.textContent =
                         `${queueLength} / ${queueLimit}`;
 
+                    // FPP cannot cancel a submitted after-current insertion.
+                    // Keep this visible even after the waiting queue is cleared.
+                    const pendingNotice = document.getElementById('adminQueuePending');
+                    if (pendingNotice) {
+                        const hasPending = data.pendingInsertion === true;
+                        const unknown = data.pendingInsertionUnknown === true;
+                        pendingNotice.textContent = unknown
+                            ? 'Pending FPP insertion state could not be read.'
+                            : (hasPending
+                                ? 'Already handed to FPP: ' + data.pendingSequence +
+                                    '. This song may still play if the queue is cleared or disabled.'
+                                : '');
+                        pendingNotice.classList.toggle('d-none', !hasPending && !unknown);
+                    }
+
                     // Queue empty.
                     if (queueLength === 0) {
                         emptyMessage.classList.remove(
@@ -2118,7 +2139,9 @@ usort(
                         removeButton.type = 'button';
                         removeButton.className =
                             'btn btn-sm btn-outline-danger';
-                        removeButton.textContent = 'Remove';
+                        removeButton.textContent = item.committed ? 'Committed' : 'Remove';
+                        removeButton.disabled = item.committed === true ||
+                            data.pendingInsertionUnknown === true;
                         removeButton.addEventListener(
                             'click',
                             function() {

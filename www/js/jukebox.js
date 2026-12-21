@@ -115,6 +115,15 @@ async function getJukeboxStatus() {
             return getJukeboxStatus();
         }
         syncQueueSetting(data);
+
+        if (data.advanceRequired === true) {
+            await processAdvanceQueue(data);
+        }
+
+        // The extra POST may have overlapped a newer local playback command.
+        if (sharedStatusRequest !== request) {
+            return getJukeboxStatus();
+        }
         return data;
 
     })();
@@ -126,6 +135,55 @@ async function getJukeboxStatus() {
         if (sharedStatusRequest === request) {
             sharedStatusRequest = null;
         }
+    }
+}
+
+/**
+ * Reuse the shared status poll; no additional interval. The POST is only
+ * a hint to the server, which rechecks timing, queue and the playback lock.
+ * A failed or busy handoff never turns a valid status into a playback error.
+ */
+async function processAdvanceQueue(status) {
+    try {
+        const response = await fetch(API_BASE + '/queue/advance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(5000)
+        });
+        if (!response.ok) {
+            return;
+        }
+        const result = await response.json();
+        if (!result.success) {
+            return;
+        }
+
+        status.advanceState = result.advanceState;
+        if (result.advanceState === 'started') {
+            status.pendingInsertion = false;
+            status.advancePlayback = {
+                id: result.sequence,
+                title: result.title || result.sequence,
+                artwork: result.artwork || null
+            };
+            refreshMostPopularBadge();
+            loadQueue();
+        } else if (result.advanceState === 'pending') {
+            status.pendingInsertion = true;
+        } else if (result.advanceState === 'fallback') {
+            status.pendingInsertion = false;
+            // If the previous song already finished while the journal was
+            // pending, promptly wake ordinary queue progression.
+            if (currentSequence === null && !selectionRequestRunning &&
+                status.available === true && status.queueEnabled === true &&
+                (!status.playing || status.backgroundPlaying === true)) {
+                scheduleQueueRetry(0);
+            }
+        }
+    } catch (error) {
+        console.warn('Unable to process advance queue:', error);
+        // Maintain the existing monitor and retry on a future status poll.
     }
 }
 
@@ -823,6 +881,21 @@ async function checkPlaybackStatus() {
         if (
             !jukeboxPlaybackMatchesSelection(data, currentSequence)
         ) {
+            // FPP has already started the journalled queued item. Adopt the
+            // confirmed song without issuing a second playback command.
+            if (data.available !== false && data.advancePlayback &&
+                jukeboxPlaybackMatchesSelection(data, data.advancePlayback) &&
+                (!data.statusName || data.statusName === 'playing')) {
+                currentSequence = data.advancePlayback;
+                currentPlaylist = data.playlist;
+                playbackStarted = true;
+                playbackStartTime = null;
+                playingFromQueue = true;
+                showSelectionScreen();
+                updateSongProgress(data);
+                return;
+            }
+
             console.log(
                 'Jukebox sequence finished.'
             );
@@ -898,7 +971,7 @@ async function checkPlaybackStatus() {
 }
 
 // Retry only temporary status failures, not a permanently rejected file.
-function scheduleQueueRetry() {
+function scheduleQueueRetry(delay = QUEUE_RETRY_DELAY) {
     clearTimeout(queueRetryTimer);
     queueRetryTimer = setTimeout(async function () {
         queueRetryTimer = null;
@@ -906,7 +979,7 @@ function scheduleQueueRetry() {
             return;
         }
         await handlePlaybackFinished();
-    }, QUEUE_RETRY_DELAY);
+    }, delay);
 }
 
 // Playback finished
@@ -959,6 +1032,10 @@ async function handlePlaybackFinished(status) {
 
             retryQueue = response.status === 503;
             const data = await response.json();
+            // A pending advance insertion can temporarily return idle or
+            // background. The ordinary command is guarded by the server;
+            // retain a retry in case reconciliation releases it for fallback.
+            retryQueue = retryQueue || data.pendingInsertion === true;
 
             // The window may have ended while this request was in flight.
             if (data.success && data.available === false) {

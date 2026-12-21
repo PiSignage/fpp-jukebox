@@ -34,6 +34,7 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 - Admin queue management
 - Automatic queue clearing when the jukebox becomes unavailable or queueing is disabled
 - FIFO queue progression protected against concurrent tablet requests
+- Advance insertion for eligible consecutive guest songs with a background playlist
 - Support for filenames containing spaces and other special characters
 - Per-sequence and daily play statistics
 - Statistics dashboard with today, yesterday, last 7 days, last 30 days and lifetime totals
@@ -206,7 +207,7 @@ Multiple schedule windows can be configured, for example:
 
 When scheduling is enabled, the jukebox uses the FPP device’s local time. A valid window includes its start time and excludes its end time. Overnight windows such as `22:00`–`02:00` are supported. Equal valid start and end times mean all-day availability; scheduling enabled with no valid windows means the jukebox is closed. Invalid schedule entries are ignored.
 
-If availability ends while a jukebox song is already playing, the current song is allowed to finish. Songs still waiting in the queue are discarded, and normal background playback can then continue.
+If availability ends while a jukebox song is already playing, the current song is allowed to finish. Songs still waiting in the queue are discarded. A song already handed to FPP for after-current insertion may still play; FPP has no separate cancellation command for that insertion.
 
 ## Selection Lockout
 
@@ -288,7 +289,7 @@ When Background Type is set to `Video`, select the media file FPP normally plays
 
 The jukebox queue is optional.
 
-When the queue is disabled, guest selections are played immediately according to the configured background playback mode, subject to the shared lockout.
+When the queue is disabled, guest selections are played immediately according to the configured background playback mode, subject to the shared lockout. If an after-current insertion was already submitted before queueing was disabled, new immediate requests wait for that handoff to be reconciled.
 
 Disabling queueing in administration clears all waiting songs without stopping the current song. Re-enabling starts with an empty queue. Connected tablets update their queue display automatically. If a settings save is rejected because another playback request is in progress, try saving again once it completes.
 
@@ -302,7 +303,11 @@ When the queue is enabled:
 
 Waiting songs retain FIFO priority even during a brief idle or background-playback gap. The server serialises playback and queue changes so simultaneous requests from multiple tablets cannot advance the same queue twice.
 
-With a background playlist, queued songs use `Insert Playlist Immediate`, allowing the background playlist to resume and then be interrupted by the next queued jukebox song.
+With a configured background playlist, the touchscreen's existing shared status poll requests advance insertion when an enabled guest selection has one to three seconds remaining. The server checks the queue, schedule and playback status again before using FPP's `Insert Playlist After Current` command. This is designed to avoid a brief return to background playback between queued songs.
+
+Only the FIFO head is submitted to FPP at a time. A persistent shared journal prevents multiple tablets from overwriting the pending insertion. The queue entry and statistics are updated when FPP confirms the next selection is playing, not when the command is accepted.
+
+Other background modes, consecutive identical filenames, missed timing windows and failed advance insertions retain ordinary queue progression. If a submitted insertion cannot be verified, the server waits for idle or background playback and a grace period before releasing it for fallback. The normal touchscreen monitors must remain active for queue progression and confirmation.
 
 ```text
 Background Playlist
@@ -352,8 +357,10 @@ Administrators can:
 
 - View queued songs
 - View the current queue length
-- Remove individual queue entries
+- Remove individual waiting queue entries
 - Clear the queue
+
+An already submitted insertion is marked **Committed** and cannot be removed individually from FPP. Clearing or disabling the queue removes waiting entries but preserves tracking of the committed insertion, which may still play. The administration interface displays a warning until the handoff is resolved.
 
 ## Playback Monitoring
 
@@ -468,7 +475,7 @@ Returns available artwork.
 GET /status
 ```
 
-Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, playback timing, `lockoutSeconds` and `lockoutRemaining`. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
+Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, playback timing, `lockoutSeconds`, `lockoutRemaining`, `advanceRequired` and `pendingInsertion`. The status endpoint is read-only. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
 
 ### Play
 
@@ -491,11 +498,12 @@ Returns configuration required by the touchscreen interface.
 ```text
 GET /queue
 POST /queue/next
+POST /queue/advance
 POST /queue/remove
 POST /queue/clear
 ```
 
-These endpoints retrieve the queue, start the next queued song, remove an item, and clear the queue. Busy playback mutations return HTTP 503 for retry. Admin removal accepts an integer `index` and optional `expectedSequence` to guard against removing a changed entry (HTTP 409). Automatic clearing uses `onlyIfUnavailable: true` to avoid clearing a queue after the jukebox has reopened.
+These endpoints retrieve the queue, start the next queued song, process or reconcile an eligible advance insertion, remove an item, and clear the queue. The advance endpoint returns `advanceState` (`ineligible`, `pending`, `started` or `fallback`). Ordinary queue progression cannot start another song while an insertion is pending. Busy playback mutations return HTTP 503 for retry. Admin removal accepts an integer `index` and optional `expectedSequence` to guard against removing a changed entry (HTTP 409). Automatic clearing uses `onlyIfUnavailable: true` to avoid clearing a queue after the jukebox has reopened.
 
 ### Statistics
 
@@ -603,7 +611,7 @@ The queue button appears only when there are songs waiting. It is normal for the
 
 Check the plugin status page and confirm that the current jukebox song has actually finished.
 
-The next queue item is started only after the plugin detects that current jukebox playback has ended. Check that queueing is enabled, the schedule is open and FPP is responding. If a waiting item cannot be started, check the filename and remove that failed item from the queue if necessary.
+With a background playlist the next eligible item can be submitted during the final three seconds; otherwise ordinary progression starts the next queue item after playback ends. Check that queueing is enabled, the schedule is open, at least one touchscreen is monitoring playback, and FPP is responding. If a waiting item cannot be started, check the filename and remove that failed item from the queue if necessary.
 
 ### Touchscreen shows a playback error
 

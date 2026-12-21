@@ -57,6 +57,11 @@ function jukeboxTestQueueRename(string $from, string $to): bool
         is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-queue-rename')) {
         return false;
     }
+    if (basename($to) === 'plugin.fpp-jukebox-advance.json' &&
+        trim((string) file_get_contents($from)) === '[]' &&
+        is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-advance-clear')) {
+        return false;
+    }
     return rename($from, $to);
 }
 
