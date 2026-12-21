@@ -633,14 +633,22 @@ function jukeboxGetStatus()
 /**
  * Build the same FPP playback URL for immediate and queued selections.
  * Encode the literal filename once, as a single URL path segment.
+ *
+ * After-current insertion is opt-in. The caller must ensure the current
+ * guest playback and queue state are eligible before sending that command.
  */
-function jukeboxPlaybackUrl($filename, $contentType, $backgroundType, $hasBackground)
+function jukeboxPlaybackUrl($filename, $contentType, $backgroundType, $hasBackground, $afterCurrent = false)
 {
     if ($contentType !== 'video' && !str_ends_with(strtolower($filename), '.fseq')) {
         $filename .= '.fseq';
     }
 
     $encodedFilename = rawurlencode($filename);
+
+    if ($afterCurrent === true) {
+        return 'http://127.0.0.1/api/command/' .
+            rawurlencode('Insert Playlist After Current') . '/' . $encodedFilename;
+    }
 
     if ($contentType === 'video' || ($hasBackground && $backgroundType === 'playlist')) {
         return 'http://127.0.0.1/api/command/' .
