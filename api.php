@@ -92,6 +92,11 @@ function getEndpointsfppJukebox()
         ),
         array(
             'method' => 'POST',
+            'endpoint' => 'queue/advance',
+            'callback' => 'jukeboxProcessAdvanceQueue'
+        ),
+        array(
+            'method' => 'POST',
             'endpoint' => 'queue/remove',
             'callback' => 'jukeboxRemoveQueueItem'
         ),
@@ -614,8 +619,22 @@ function jukeboxGetStatus()
         }
     }
 
+    // The GET remains read-only. Ask the existing touchscreen monitor to
+    // POST only when a new handoff is eligible or a journal needs recovery.
+    $advanceState = jukeboxLoadAdvanceState();
+    $advanceRequired = is_array($advanceState) && $advanceState !== [];
+    if ($advanceState === [] && $available && !empty($config['queueEnabled']) &&
+        ($config['backgroundType'] ?? 'sequence') === 'playlist' &&
+        !$backgroundPlaying && $statusName === 'playing' &&
+        $secondsRemaining !== null && $secondsRemaining >= 1 && $secondsRemaining <= 3) {
+        $plan = jukeboxAdvanceQueuePlan($config, $status, jukeboxLoadQueue());
+        $advanceRequired = $plan !== null && jukeboxAdvanceIsDistinct($plan);
+    }
+
     return json(array(
         'success' => true,
+        'advanceRequired' => $advanceRequired,
+        'pendingInsertion' => is_array($advanceState) && $advanceState !== [],
         'enabled' => $enabled,
         'scheduled' => $scheduled,
         'available' => $available,
@@ -1792,6 +1811,19 @@ function jukeboxAdvanceQueuePlan($config, $status, $queue)
 }
 
 /**
+ * Without a verified playback-instance identifier, two consecutive plays
+ * of the same content cannot be distinguished by FPP's filename alone.
+ */
+function jukeboxAdvanceIsDistinct($plan)
+{
+    $normalize = static function ($filename) use ($plan) {
+        return $plan['contentType'] === 'video' ? $filename :
+            preg_replace('/\.fseq$/i', '', $filename);
+    };
+    return $normalize($plan['currentSequence']) !== $normalize($plan['next']['sequence']);
+}
+
+/**
  * Read the shared handoff journal. An empty journal is not the same as an
  * unreadable one: never submit another insertion when state is uncertain.
  */
@@ -1812,6 +1844,8 @@ function jukeboxLoadAdvanceState()
         !in_array($state['phase'] ?? null, ['pending', 'confirmed'], true) ||
         !jukeboxIsValidContentFilename($state['currentSequence'] ?? null) ||
         !jukeboxIsValidContentFilename($state['nextSequence'] ?? null) ||
+        (isset($state['nextTitle']) && !is_string($state['nextTitle'])) ||
+        (isset($state['nextArtwork']) && !is_string($state['nextArtwork'])) ||
         !in_array($state['contentType'] ?? null, ['sequence', 'video'], true) ||
         !is_string($state['backgroundPlaylist'] ?? null) ||
         !is_int($state['issuedAt'] ?? null)
@@ -1866,7 +1900,10 @@ function jukeboxFinishAdvance($state)
         return jukeboxError('Unable to complete the pending insertion.');
     }
     return json(['success' => true, 'advanceState' => 'started',
-        'sequence' => $state['nextSequence'], 'queueLength' => count($queue)]);
+        'sequence' => $state['nextSequence'],
+        'title' => $state['nextTitle'] ?? $state['nextSequence'],
+        'artwork' => !empty($state['nextArtwork']) ? jukeboxMediaUrl($state['nextArtwork']) : null,
+        'queueLength' => count($queue)]);
 }
 
 /**
@@ -1920,8 +1957,8 @@ function jukeboxReconcileAdvance($state, $status)
 }
 
 /**
- * Internal Stage 3 worker. Not exposed to the touchscreen until admin
- * operations and ordinary queue progression respect the same journal.
+ * Shared touchscreen worker. The server, not the browser, decides if a
+ * handoff can be submitted, reconciled or released for normal progression.
  */
 function jukeboxProcessAdvanceQueue()
 {
@@ -1972,11 +2009,7 @@ function jukeboxProcessAdvanceQueue()
         // The reported filename cannot distinguish consecutive plays of the
         // same content. Use ordinary queue progression for that case until
         // a reliable FPP playback-instance identifier has been validated.
-        $normalize = static function ($filename) use ($plan) {
-            return $plan['contentType'] === 'video' ? $filename :
-                preg_replace('/\.fseq$/i', '', $filename);
-        };
-        if ($normalize($plan['currentSequence']) === $normalize($plan['next']['sequence'])) {
+        if (!jukeboxAdvanceIsDistinct($plan)) {
             return json(['success' => true, 'advanceState' => 'ineligible']);
         }
 
@@ -1993,6 +2026,8 @@ function jukeboxProcessAdvanceQueue()
             'phase' => 'pending',
             'currentSequence' => $plan['currentSequence'],
             'nextSequence' => $plan['next']['sequence'],
+            'nextTitle' => $plan['next']['title'],
+            'nextArtwork' => $plan['next']['artwork'],
             'contentType' => $plan['contentType'],
             'backgroundPlaylist' => $config['backgroundSequence'],
             'issuedAt' => time(),
@@ -2007,7 +2042,8 @@ function jukeboxProcessAdvanceQueue()
         $freshConfig = jukeboxLoadConfig();
         $freshPlan = jukeboxAdvanceQueuePlan($freshConfig, $status, $queue);
         if ($freshPlan === null || $freshPlan['url'] !== $plan['url'] ||
-            $freshConfig['backgroundSequence'] !== $config['backgroundSequence']) {
+            $freshConfig['backgroundSequence'] !== $config['backgroundSequence'] ||
+            !jukeboxAdvanceIsDistinct($freshPlan)) {
             if (!jukeboxSaveAdvanceState([])) {
                 return jukeboxError('Unable to release the unsent insertion.');
             }
