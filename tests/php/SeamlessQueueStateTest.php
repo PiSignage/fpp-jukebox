@@ -246,4 +246,226 @@ final class SeamlessQueueStateTest extends TestCase
         self::assertSame(404, $this->sandbox->request('queue/advance', 'POST')['status']);
         $this->assertFppRequests([]);
     }
+
+    private function saveSettingsChanges(array $changes): array
+    {
+        $config = $this->sandbox->request('config')['body']['config'];
+        return $this->sandbox->request('admin/save', 'POST', array_replace($config, $changes));
+    }
+
+    public function testAdminClearKeepsCommittedInsertionAndBlocksOrdinaryQueueNext(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        $queue = $this->sandbox->request('queue')['body'];
+        self::assertTrue($queue['pendingInsertion']);
+        self::assertTrue($queue['queue'][0]['committed']);
+        self::assertArrayNotHasKey('advanceToken', $queue['queue'][0]);
+        self::assertArrayNotHasKey('committed', $queue['queue'][1]);
+
+        $clear = $this->sandbox->request('queue/clear', 'POST');
+        self::assertSame(200, $clear['status']);
+        self::assertTrue($clear['body']['pendingInsertion']);
+        self::assertSame('Song B', $clear['body']['pendingSequence']);
+        self::assertSame([], $this->queueEntries());
+
+        $next = $this->sandbox->secondRequest('queue/next', 'POST');
+        self::assertSame(200, $next['status']);
+        self::assertTrue($next['body']['pendingInsertion']);
+        self::assertFalse($next['body']['queued']);
+        $this->assertFppRequests([]);
+
+        $steps = [$this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('started', true);
+        self::assertSame(1, $this->playCount());
+        self::assertSame([], $this->queueEntries());
+        self::assertArrayNotHasKey('pendingInsertion', $this->sandbox->request('queue')['body']);
+        $this->assertFppRequests($steps);
+    }
+
+    public function testCannotRemoveCommittedItemButMayRemoveLaterSong(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        $blocked = $this->sandbox->request('queue/remove', 'POST', ['index' => 0, 'expectedSequence' => 'Song B']);
+        self::assertSame(409, $blocked['status']);
+        $removed = $this->sandbox->request('queue/remove', 'POST', ['index' => 1, 'expectedSequence' => 'Song C']);
+        self::assertSame(200, $removed['status']);
+        self::assertSame(['Song B'], array_column($this->queueEntries(), 'sequence'));
+        $this->assertFppRequests([]);
+    }
+
+    public function testNewSelectionCannotJumpCommittedInsertionEvenAfterClear(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        $this->sandbox->request('queue/clear', 'POST');
+        $selected = $this->sandbox->secondRequest('play', 'POST', ['sequence' => 'Song C']);
+        self::assertSame(200, $selected['status']);
+        self::assertTrue($selected['body']['queued']);
+        self::assertFalse($selected['body']['startQueue']);
+        self::assertSame(['Song C'], array_column($this->queueEntries(), 'sequence'));
+        $this->assertFppRequests([]);
+
+        $steps = [$this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('started');
+        self::assertSame(['Song C'], array_column($this->queueEntries(), 'sequence'));
+        $this->assertFppRequests($steps);
+    }
+
+    public function testDisablingQueuePreservesPendingAndBlocksImmediateReplacement(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        $saved = $this->saveSettingsChanges(['queueEnabled' => false]);
+        self::assertSame(200, $saved['status']);
+        self::assertTrue($saved['body']['pendingInsertion']);
+        self::assertSame([], $this->queueEntries());
+        self::assertSame(409, $this->sandbox->request('play', 'POST', ['sequence' => 'Song C'])['status']);
+        $this->assertFppRequests([]);
+
+        $steps = [$this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('started', true);
+        self::assertSame(1, $this->playCount());
+        $this->assertFppRequests($steps);
+    }
+
+    public function testDisablingJukeboxClearsWaitingItemsButKeepsPending(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        $saved = $this->saveSettingsChanges(['enabled' => false]);
+        self::assertSame(200, $saved['status']);
+        self::assertTrue($saved['body']['pendingInsertion']);
+        self::assertSame([], $this->queueEntries());
+        $next = $this->sandbox->request('queue/next', 'POST');
+        self::assertFalse($next['body']['available']);
+        self::assertTrue($next['body']['pendingInsertion']);
+        $this->assertFppRequests([]);
+
+        $steps = [$this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('started');
+        self::assertSame(1, $this->playCount());
+        $this->assertFppRequests($steps);
+    }
+
+    public function testScheduleCloseClearsWaitingEvenDuringFppStatusFailure(): void
+    {
+        $this->saveSettingsChanges(['scheduleEnabled' => true, 'schedules' => [
+            ['start' => '18:00', 'end' => '18:01']
+        ]]);
+        $this->submitPending();
+        $this->sandbox->setClock('2026-12-15T18:01:00+00:00');
+        $steps = [['path' => '/api/fppd/status', 'status' => 503, 'raw' => ''],
+            $this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        self::assertSame(503, $this->tick()['status']);
+        self::assertSame([], $this->queueEntries());
+        self::assertTrue($this->sandbox->request('queue')['body']['pendingInsertion']);
+        $this->assertTick('started', true);
+        self::assertSame(1, $this->playCount());
+        $this->assertFppRequests($steps);
+    }
+
+    public function testDoesNotCommitIfEstimatedStartIsAtScheduleEnd(): void
+    {
+        $this->saveSettingsChanges(['scheduleEnabled' => true, 'schedules' => [
+            ['start' => '18:00', 'end' => '18:01']
+        ]]);
+        $this->sandbox->setClock('2026-12-15T18:00:57+00:00');
+        $steps = [$this->playingStep()];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('ineligible');
+        $this->assertFppRequests($steps);
+        self::assertSame(['Song B', 'Song C'], array_column($this->queueEntries(), 'sequence'));
+        self::assertArrayNotHasKey('pendingInsertion', $this->sandbox->request('queue')['body']);
+    }
+
+    public function testCanCommitWhenEstimatedStartIsBeforeScheduleEnd(): void
+    {
+        $this->saveSettingsChanges(['scheduleEnabled' => true, 'schedules' => [
+            ['start' => '18:00', 'end' => '18:01']
+        ]]);
+        $this->sandbox->setClock('2026-12-15T18:00:56+00:00');
+        $this->submitPending();
+    }
+
+    public function testOvernightScheduleBoundaryPreventsCommit(): void
+    {
+        $this->sandbox->setClock('2026-12-16T01:59:57+00:00');
+        $this->saveSettingsChanges(['scheduleEnabled' => true, 'schedules' => [
+            ['start' => '22:00', 'end' => '02:00']
+        ]]);
+        $steps = [$this->playingStep()];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('ineligible');
+        $this->assertFppRequests($steps);
+    }
+
+    public function testStatisticsResetCannotResurrectPreviouslyCountedHandoff(): void
+    {
+        $this->submitPending();
+        $this->sandbox->failAdvanceClear(true);
+        $steps = [$this->playingStep('Song B', 20)];
+        $this->sandbox->scriptFpp($steps);
+        self::assertSame(400, $this->tick()['status']);
+        self::assertSame(1, $this->playCount());
+        self::assertSame(200, $this->sandbox->request('statistics/reset', 'POST')['status']);
+        self::assertSame(0, $this->playCount());
+        $this->sandbox->failAdvanceClear(false);
+        $this->assertTick('started', true);
+        self::assertSame(0, $this->playCount());
+        $this->assertFppRequests($steps);
+    }
+
+    public function testPendingUsesOriginalBackgroundAndContentAfterSettingsChange(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        self::assertSame(200, $this->saveSettingsChanges([
+            'backgroundSequence' => 'Different Background', 'contentType' => 'video'
+        ])['status']);
+        self::assertSame([], $this->queueEntries());
+        $next = $this->sandbox->request('queue/next', 'POST');
+        self::assertTrue($next['body']['pendingInsertion']);
+        $this->assertFppRequests([]);
+        $steps = [$this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('started', true);
+        self::assertSame(1, $this->playCount());
+        $this->assertFppRequests($steps);
+    }
+
+    public function testCorruptJournalBlocksPlaybackButAdminCanClearWaitingQueue(): void
+    {
+        $this->sandbox->rawAdvanceState('{');
+        $this->sandbox->scriptFpp([]);
+        self::assertSame(400, $this->sandbox->request('play', 'POST', ['sequence' => 'Song C'])['status']);
+        self::assertSame(400, $this->sandbox->request('queue/next', 'POST')['status']);
+        $clear = $this->sandbox->request('queue/clear', 'POST');
+        self::assertSame(200, $clear['status']);
+        self::assertTrue($clear['body']['pendingInsertionUnknown']);
+        self::assertSame([], $this->queueEntries());
+        $this->assertFppRequests([]);
+    }
+
+    public function testReenableAfterFailedUnavailableClearCannotReviveWaitingItems(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([]);
+        $this->sandbox->failQueueRename(true);
+        self::assertSame(400, $this->saveSettingsChanges(['enabled' => false])['status']);
+        self::assertSame(400, $this->saveSettingsChanges(['enabled' => true])['status']);
+        self::assertFalse($this->sandbox->request('config')['body']['config']['enabled']);
+
+        $this->sandbox->failQueueRename(false);
+        self::assertSame(200, $this->saveSettingsChanges(['enabled' => true])['status']);
+        self::assertSame([], $this->queueEntries());
+        self::assertTrue($this->sandbox->request('queue')['body']['pendingInsertion']);
+        $this->assertFppRequests([]);
+    }
 }
