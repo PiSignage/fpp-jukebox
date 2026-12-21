@@ -57,6 +57,11 @@ function jukeboxTestQueueRename(string $from, string $to): bool
         is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-queue-rename')) {
         return false;
     }
+    if (basename($to) === 'plugin.fpp-jukebox-advance.json' &&
+        trim((string) file_get_contents($from)) === '[]' &&
+        is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-advance-clear')) {
+        return false;
+    }
     return rename($from, $to);
 }
 
@@ -97,6 +102,12 @@ if ($path === $prefix . 'admin/save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $result = jukeboxSaveAdminConfig(JUKEBOX_CONFIG_FILE, $newConfig);
     http_response_code($result['httpCode']);
     echo json($result);
+    return;
+}
+
+// Stage 3 is intentionally not registered in the production router.
+if ($path === $prefix . 'queue/advance-test' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    echo jukeboxProcessAdvanceQueue();
     return;
 }
 
