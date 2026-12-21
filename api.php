@@ -22,6 +22,11 @@ define(
     __DIR__ . '/../../config/plugin.fpp-jukebox-lockout.json'
 );
 
+define(
+    'JUKEBOX_ADVANCE_FILE',
+    __DIR__ . '/../../config/plugin.fpp-jukebox-advance.json'
+);
+
 function getEndpointsfppJukebox()
 {
     return array(
@@ -1255,13 +1260,18 @@ function jukeboxSaveStats($stats)
  *
  * @return bool
  */
-function jukeboxRecordPlay($sequence)
+function jukeboxRecordPlay($sequence, $advanceToken = null)
 {
     if (empty($sequence)) {
         return false;
     }
 
     $stats = jukeboxLoadStats();
+
+    // A confirmed handoff may be retried after a partial state write.
+    if ($advanceToken !== null && ($stats['lastAdvanceToken'] ?? null) === $advanceToken) {
+        return true;
+    }
 
     // Overall play count.
     $stats['totalPlays']++;
@@ -1303,6 +1313,11 @@ function jukeboxRecordPlay($sequence)
 
     // Increment today's sequence count.
     $stats['daily'][$today]['sequences'][$sequence]++;
+
+    // Keep the token in the same atomic write as its play count.
+    if ($advanceToken !== null) {
+        $stats['lastAdvanceToken'] = $advanceToken;
+    }
 
     // Save statistics.
     return jukeboxSaveStats($stats);
@@ -1736,6 +1751,199 @@ function jukeboxAdvanceQueuePlan($config, $status, $queue)
         'secondsRemaining' => (int) $secondsRemaining,
         'url' => jukeboxPlaybackUrl($next['sequence'], $contentType, 'playlist', true, true)
     ];
+}
+
+/**
+ * Read the shared handoff journal. An empty journal is not the same as an
+ * unreadable one: never submit another insertion when state is uncertain.
+ */
+function jukeboxLoadAdvanceState()
+{
+    if (!file_exists(JUKEBOX_ADVANCE_FILE)) {
+        return [];
+    }
+    $raw = @file_get_contents(JUKEBOX_ADVANCE_FILE);
+    $state = $raw === false ? null : json_decode($raw, true);
+    if ($state === [] && is_array(json_decode($raw))) {
+        return [];
+    }
+    if (
+        !is_array($state) ||
+        !is_string($state['token'] ?? null) ||
+        preg_match('/\A[a-f0-9]{32}\z/', $state['token']) !== 1 ||
+        !in_array($state['phase'] ?? null, ['pending', 'confirmed'], true) ||
+        !jukeboxIsValidContentFilename($state['currentSequence'] ?? null) ||
+        !jukeboxIsValidContentFilename($state['nextSequence'] ?? null) ||
+        !in_array($state['contentType'] ?? null, ['sequence', 'video'], true) ||
+        !is_string($state['backgroundPlaylist'] ?? null) ||
+        !is_int($state['issuedAt'] ?? null)
+    ) {
+        return null;
+    }
+    return $state;
+}
+
+function jukeboxSaveAdvanceState($state)
+{
+    return jukeboxAtomicWriteJson(JUKEBOX_ADVANCE_FILE, $state);
+}
+
+/**
+ * Complete a confirmed journal entry under the playback lock. Remove only
+ * the reserved queue item, not a later entry with the same sequence name.
+ * Persist confirmation first so retries can finish even after playback ends.
+ */
+function jukeboxFinishAdvance($state)
+{
+    $queue = jukeboxLoadQueue();
+    if ($queue === null) {
+        return jukeboxError('Unable to read the jukebox queue.');
+    }
+    foreach ($queue as $index => $item) {
+        if (($item['advanceToken'] ?? null) === $state['token']) {
+            array_splice($queue, $index, 1);
+            if (!jukeboxSaveQueue($queue)) {
+                return jukeboxError('Unable to remove the started queue item.');
+            }
+            break;
+        }
+    }
+    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'])) {
+        return jukeboxError('Unable to record the started queue item.');
+    }
+    if (!jukeboxSaveAdvanceState([])) {
+        return jukeboxError('Unable to complete the pending insertion.');
+    }
+    return json(['success' => true, 'advanceState' => 'started',
+        'sequence' => $state['nextSequence'], 'queueLength' => count($queue)]);
+}
+
+/**
+ * Reconcile a previously submitted insertion with actual FPP playback.
+ * Missing status or an ambiguous command response must not cause a resend.
+ */
+function jukeboxReconcileAdvance($state, $status)
+{
+    if ($state['phase'] === 'confirmed') {
+        return jukeboxFinishAdvance($state);
+    }
+
+    $normalize = static function ($filename) use ($state) {
+        return $state['contentType'] === 'video' ? $filename :
+            preg_replace('/\.fseq$/i', '', $filename);
+    };
+    $reported = jukeboxReportedContentFilename($status, $state['contentType']);
+    $isPlaying = ($status['status_name'] ?? '') === 'playing';
+    $background = jukeboxStatusIsBackgroundPlaying([
+        'backgroundType' => 'playlist', 'backgroundSequence' => $state['backgroundPlaylist']
+    ], $status);
+
+    if ($isPlaying && !$background && $reported !== '' &&
+        $normalize($reported) === $normalize($state['nextSequence']) &&
+        ($state['contentType'] !== 'video' || ($status['media_playing'] ?? false) === true) &&
+        ($status['current_playlist']['generated'] ?? null) !== false) {
+        $state['phase'] = 'confirmed';
+        if (!jukeboxSaveAdvanceState($state)) {
+            return jukeboxError('Unable to confirm the pending insertion.');
+        }
+        return jukeboxFinishAdvance($state);
+    }
+
+    // The command may have been accepted even after a failed HTTP response.
+    // Leave a grace period for FPP to turn over before permitting fallback.
+    // Do not discard a pending insertion just because a different guest is
+    // playing, the player is paused, or its status is unavailable.
+    if (time() - $state['issuedAt'] >= 8 &&
+        (($status['status_name'] ?? '') === 'idle' || ($isPlaying && $background))) {
+        // Leave the queue untouched. The reservation token is inert after
+        // the journal is cleared, and will be replaced on a future reserve.
+        // Removing it first would risk losing identity if journal clearing
+        // failed and FPP then reports that the pending song did start.
+        if (!jukeboxSaveAdvanceState([])) {
+            return jukeboxError('Unable to release the pending insertion.');
+        }
+        return json(['success' => true, 'advanceState' => 'fallback']);
+    }
+
+    return json(['success' => true, 'advanceState' => 'pending']);
+}
+
+/**
+ * Internal Stage 3 worker. Not exposed to the touchscreen until admin
+ * operations and ordinary queue progression respect the same journal.
+ */
+function jukeboxProcessAdvanceQueue()
+{
+    $lock = jukeboxAcquirePlaybackLock();
+    if ($lock === false) {
+        return jukeboxPlaybackBusyError();
+    }
+
+    try {
+        $state = jukeboxLoadAdvanceState();
+        if ($state === null) {
+            return jukeboxError('Unable to read the pending insertion.');
+        }
+        if (($state['phase'] ?? null) === 'confirmed') {
+            return jukeboxFinishAdvance($state);
+        }
+        $status = jukeboxReadFppStatus(1);
+        if ($status === null) {
+            return jukeboxPlaybackStatusError();
+        }
+        if ($state !== []) {
+            return jukeboxReconcileAdvance($state, $status);
+        }
+
+        $config = jukeboxLoadConfig();
+        $queue = jukeboxLoadQueue();
+        if ($queue === null) {
+            return jukeboxError('Unable to read the jukebox queue.');
+        }
+        $plan = jukeboxAdvanceQueuePlan($config, $status, $queue);
+        if ($plan === null) {
+            return json(['success' => true, 'advanceState' => 'ineligible']);
+        }
+
+        // The reported filename cannot distinguish consecutive plays of the
+        // same content. Use ordinary queue progression for that case until
+        // a reliable FPP playback-instance identifier has been validated.
+        $normalize = static function ($filename) use ($plan) {
+            return $plan['contentType'] === 'video' ? $filename :
+                preg_replace('/\.fseq$/i', '', $filename);
+        };
+        if ($normalize($plan['currentSequence']) === $normalize($plan['next']['sequence'])) {
+            return json(['success' => true, 'advanceState' => 'ineligible']);
+        }
+
+        // Reserve a unique queue entry and durably journal the command
+        // BEFORE sending it. A worker crash or timeout must not overwrite
+        // FPP's single pending insertion slot with another request.
+        $token = bin2hex(random_bytes(16));
+        $queue[0]['advanceToken'] = $token;
+        if (!jukeboxSaveQueue($queue)) {
+            return jukeboxError('Unable to reserve the next queue item.');
+        }
+        $state = [
+            'token' => $token,
+            'phase' => 'pending',
+            'currentSequence' => $plan['currentSequence'],
+            'nextSequence' => $plan['next']['sequence'],
+            'contentType' => $plan['contentType'],
+            'backgroundPlaylist' => $config['backgroundSequence'],
+            'issuedAt' => time(),
+        ];
+        if (!jukeboxSaveAdvanceState($state)) {
+            return jukeboxError('Unable to save the pending insertion.');
+        }
+
+        // Never retry a command solely because the HTTP response failed.
+        $result = jukeboxFppRequest($plan['url'], 1);
+        return json(['success' => true, 'advanceState' => 'pending',
+            'accepted' => $result['success']]);
+    } finally {
+        jukeboxReleasePlaybackLock($lock);
+    }
 }
 
 function jukeboxPlayNextQueued()
