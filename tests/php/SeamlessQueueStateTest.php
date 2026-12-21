@@ -58,8 +58,8 @@ final class SeamlessQueueStateTest extends TestCase
     private function tick(bool $second = false): array
     {
         return $second
-            ? $this->sandbox->secondRequest('queue/advance-test', 'POST')
-            : $this->sandbox->request('queue/advance-test', 'POST');
+            ? $this->sandbox->secondRequest('queue/advance', 'POST')
+            : $this->sandbox->request('queue/advance', 'POST');
     }
 
     private function assertTick(string $expected, bool $second = false): array
@@ -102,9 +102,9 @@ final class SeamlessQueueStateTest extends TestCase
     {
         $steps = [$this->playingStep(), $this->insertStep()];
         $this->sandbox->scriptFpp($steps);
-        $overlap = $this->sandbox->overlap('queue/advance-test', null,
+        $overlap = $this->sandbox->overlap('queue/advance', null,
             function (ApiSandbox $sandbox): array {
-                $busy = $sandbox->secondRequest('queue/advance-test', 'POST');
+                $busy = $sandbox->secondRequest('queue/advance', 'POST');
                 self::assertSame(503, $busy['status']);
                 return $busy;
             });
@@ -241,10 +241,12 @@ final class SeamlessQueueStateTest extends TestCase
         }
     }
 
-    public function testProductionRouteIsNotYetExposed(): void
+    public function testProductionRoutePerformsNoCommandWhenIneligible(): void
     {
-        self::assertSame(404, $this->sandbox->request('queue/advance', 'POST')['status']);
-        $this->assertFppRequests([]);
+        $steps = [$this->playingStep('Song A', 20)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('ineligible');
+        $this->assertFppRequests($steps);
     }
 
     private function saveSettingsChanges(array $changes): array
@@ -467,5 +469,57 @@ final class SeamlessQueueStateTest extends TestCase
         self::assertSame([], $this->queueEntries());
         self::assertTrue($this->sandbox->request('queue')['body']['pendingInsertion']);
         $this->assertFppRequests([]);
+    }
+
+    public function testStatusAdvertisesEligibleAdvanceWithoutMutatingQueueOrSendingCommand(): void
+    {
+        $steps = [$this->playingStep('Song A', 10), $this->playingStep()];
+        $this->sandbox->scriptFpp($steps);
+        $early = $this->sandbox->request('status')['body'];
+        self::assertFalse($early['advanceRequired']);
+        $eligible = $this->sandbox->request('status')['body'];
+        self::assertTrue($eligible['advanceRequired']);
+        self::assertFalse($eligible['pendingInsertion']);
+        self::assertSame([$this->queueItem('Song B'), $this->queueItem('Song C')], $this->queueEntries());
+        self::assertSame(0, $this->playCount());
+        $this->assertFppRequests($steps);
+    }
+
+    public function testStatusAdvertisesPendingEvenAfterDisablingQueue(): void
+    {
+        $this->submitPending();
+        $this->saveSettingsChanges(['queueEnabled' => false]);
+        $steps = [$this->playingStep('Song B', 30)];
+        $this->sandbox->scriptFpp($steps);
+        $status = $this->sandbox->request('status')['body'];
+        self::assertFalse($status['queueEnabled']);
+        self::assertTrue($status['advanceRequired']);
+        self::assertTrue($status['pendingInsertion']);
+        $this->assertFppRequests($steps);
+    }
+
+    public function testStatusDoesNotAdvertiseSameSongOrEmptyQueue(): void
+    {
+        $this->sandbox->queue([$this->queueItem('Song A')]);
+        $steps = [$this->playingStep(), $this->playingStep()];
+        $this->sandbox->scriptFpp($steps);
+        self::assertFalse($this->sandbox->request('status')['body']['advanceRequired']);
+        $this->sandbox->queue([]);
+        self::assertFalse($this->sandbox->request('status')['body']['advanceRequired']);
+        $this->assertFppRequests($steps);
+    }
+
+    public function testProductionHandoffReturnsConfirmedSelectionMetadata(): void
+    {
+        $this->sandbox->queue([['sequence' => 'Song B', 'title' => 'Guest Song B', 'artwork' => 'images/B Cover.png']]);
+        $steps = [$this->playingStep(), $this->insertStep(), $this->playingStep('Song B', 25)];
+        $this->sandbox->scriptFpp($steps);
+        $this->assertTick('pending');
+        $confirmed = $this->assertTick('started', true);
+        self::assertSame('Song B', $confirmed['sequence']);
+        self::assertSame('Guest Song B', $confirmed['title']);
+        self::assertSame('/api/file/images/B%20Cover.png', $confirmed['artwork']);
+        self::assertSame(0, $confirmed['queueLength']);
+        $this->assertFppRequests($steps);
     }
 }
