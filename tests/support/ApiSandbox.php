@@ -139,6 +139,21 @@ final class ApiSandbox
         }
     }
 
+    public function failAdvanceClear(bool $fail): void
+    {
+        $path = $this->root . '/fail-advance-clear';
+        if ($fail) {
+            file_put_contents($path, '1');
+        } elseif (is_file($path)) {
+            unlink($path);
+        }
+    }
+
+    public function rawAdvanceState(string $contents): void
+    {
+        file_put_contents($this->root . '/media/config/plugin.fpp-jukebox-advance.json', $contents);
+    }
+
     public function scriptFpp(array $steps): void
     {
         $this->writeJson('fpp-script.json', $steps);
