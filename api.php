@@ -1640,6 +1640,104 @@ function jukeboxDiscardUnavailableQueue($config)
     ));
 }
 
+/**
+ * Plan an after-current insertion without sending a command or changing
+ * queue/statistics state. Only configured playlist backgrounds are eligible.
+ *
+ * A caller must hold the shared playback lock, recheck availability and
+ * track an outstanding insertion before actually executing this plan.
+ */
+function jukeboxAdvanceQueuePlan($config, $status, $queue)
+{
+    if (
+        empty($config['enabled']) ||
+        empty($config['queueEnabled']) ||
+        !jukeboxIsWithinSchedule($config) ||
+        ($config['backgroundType'] ?? 'sequence') !== 'playlist' ||
+        !is_string($config['backgroundSequence'] ?? null) ||
+        $config['backgroundSequence'] === '' ||
+        !is_array($status) ||
+        ($status['status_name'] ?? '') !== 'playing' ||
+        !empty($status['global_pause']['active']) ||
+        jukeboxStatusIsBackgroundPlaying($config, $status) ||
+        !is_array($queue) ||
+        !array_is_list($queue) ||
+        empty($queue) ||
+        !is_array($config['sequences'] ?? null)
+    ) {
+        return null;
+    }
+
+    // FPP reports seconds_remaining as a number or a numeric string.
+    // Do not guess when the timing is missing, malformed or already zero.
+    $secondsRemaining = $status['seconds_remaining'] ?? null;
+    if (
+        !(is_int($secondsRemaining) ||
+            (is_string($secondsRemaining) && preg_match('/\A[0-9]+\z/', $secondsRemaining) === 1)) ||
+        (int) $secondsRemaining < 1 ||
+        (int) $secondsRemaining > 3
+    ) {
+        return null;
+    }
+
+    $contentType = $config['contentType'] ?? 'sequence';
+    if (!in_array($contentType, ['sequence', 'video'], true)) {
+        return null;
+    }
+
+    // A named FPP playlist is not an inserted guest selection.
+    if (($status['current_playlist']['generated'] ?? null) === false ||
+        ($contentType === 'video' && ($status['media_playing'] ?? false) !== true)) {
+        return null;
+    }
+
+    $currentFilename = jukeboxReportedContentFilename($status, $contentType);
+    $next = $queue[0];
+    if (
+        !jukeboxIsValidContentFilename($currentFilename) ||
+        !is_array($next) ||
+        !jukeboxIsValidContentFilename($next['sequence'] ?? null) ||
+        !is_string($next['title'] ?? null) ||
+        !is_string($next['artwork'] ?? null) ||
+        $next['sequence'] === $config['backgroundSequence']
+    ) {
+        return null;
+    }
+
+    // Confirm both the current guest and the FIFO head against enabled
+    // selections. Do not skip an invalid head or advance unrelated FPP media.
+    $normalize = static function ($filename) use ($contentType) {
+        return $contentType === 'video' ? $filename : preg_replace('/\.fseq$/i', '', $filename);
+    };
+    $current = null;
+    $nextEnabled = false;
+    foreach ($config['sequences'] ?? [] as $selection) {
+        if (!is_array($selection) || empty($selection['enabled']) ||
+            !jukeboxIsValidContentFilename($selection['sequence'] ?? null) ||
+            $selection['sequence'] === $config['backgroundSequence']) {
+            continue;
+        }
+
+        if ($normalize($selection['sequence']) === $normalize($currentFilename)) {
+            $current = $selection['sequence'];
+        }
+        if ($selection['sequence'] === $next['sequence']) {
+            $nextEnabled = true;
+        }
+    }
+    if ($current === null || !$nextEnabled) {
+        return null;
+    }
+
+    return [
+        'currentSequence' => $current,
+        'next' => $next,
+        'contentType' => $contentType,
+        'secondsRemaining' => (int) $secondsRemaining,
+        'url' => jukeboxPlaybackUrl($next['sequence'], $contentType, 'playlist', true, true)
+    ];
+}
+
 function jukeboxPlayNextQueued()
 {
     // Prevent concurrent playback and queue processing.
