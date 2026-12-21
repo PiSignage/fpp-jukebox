@@ -757,8 +757,17 @@ function jukeboxPlay()
             return jukeboxError('Unable to read the jukebox queue.');
         }
 
+        $advanceState = jukeboxLoadAdvanceState();
+        if ($advanceState === null) {
+            return jukeboxError('Unable to read the pending insertion.');
+        }
+        $pendingInsertion = $advanceState !== [];
+        if ($pendingInsertion && empty($config['queueEnabled'])) {
+            return jukeboxError('A song has already been handed to FPP. Please wait for playback to update.', 409);
+        }
+
         $playbackState = null;
-        if (!empty($config['queueEnabled']) || $insert) {
+        if (!$pendingInsertion && (!empty($config['queueEnabled']) || $insert)) {
             $playbackState = jukeboxPlaybackState();
             if ($playbackState === null) {
                 return jukeboxPlaybackStatusError();
@@ -768,7 +777,7 @@ function jukeboxPlay()
         // Waiting entries take priority even if FPP has just returned to
         // idle/background. Do not let a new selection jump the FIFO queue.
         if (!empty($config['queueEnabled']) &&
-            ($playbackState === 'guest' || !empty($queue))) {
+            ($pendingInsertion || $playbackState === 'guest' || !empty($queue))) {
             $queueLimit =
                 max(
                     1,
@@ -825,7 +834,7 @@ function jukeboxPlay()
             return json(array(
                 'success' => true,
                 'queued' => true,
-                'startQueue' => $playbackState !== 'guest',
+                'startQueue' => !$pendingInsertion && $playbackState !== 'guest',
                 'position' => count($queue),
                 'queueLength' => count($queue),
                 'queueLimit' => $queueLimit,
@@ -1140,7 +1149,7 @@ function jukeboxVerifyPlayback(
  *
  * @return bool
  */
-function jukeboxIsWithinSchedule($config)
+function jukeboxIsWithinSchedule($config, $timestamp = null)
 {
     // The manual Enable Jukebox setting is checked by the caller.
     if (empty($config['scheduleEnabled'])) {
@@ -1154,7 +1163,7 @@ function jukeboxIsWithinSchedule($config)
     }
 
     // Use the FPP device's local wall clock, including its configured timezone.
-    $currentTime = date('H:i');
+    $currentTime = date('H:i', $timestamp ?? time());
 
     foreach ($schedules as $schedule) {
         $start = $schedule['start'];
@@ -1470,6 +1479,14 @@ function jukeboxResetStatistics()
             'daily' => array()
         );
 
+        // Retain the private idempotency marker across a reset. If a
+        // confirmed handoff was already counted but its journal could not
+        // be cleared, retrying it must not resurrect that deleted count.
+        $previous = jukeboxLoadStats();
+        if (is_string($previous['lastAdvanceToken'] ?? null)) {
+            $stats['lastAdvanceToken'] = $previous['lastAdvanceToken'];
+        }
+
         if (!jukeboxSaveStats($stats)) {
             return jukeboxError('Unable to reset jukebox statistics.');
         }
@@ -1587,11 +1604,14 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
     try {
         $oldConfig = jukeboxReadConfig($configFile);
         $queueEnabled = !empty($newConfig['queueEnabled']);
+        $effectiveConfig = jukeboxMergeConfig($newConfig);
+        $oldAvailable = !empty($oldConfig['enabled']) && jukeboxIsWithinSchedule($oldConfig);
+        $newAvailable = !empty($effectiveConfig['enabled']) && jukeboxIsWithinSchedule($effectiveConfig);
 
-        if ($queueEnabled && empty($oldConfig['queueEnabled']) &&
-            !jukeboxClearQueue()) {
+        if ($queueEnabled && (empty($oldConfig['queueEnabled']) ||
+            (!$oldAvailable && $newAvailable)) && !jukeboxClearQueue()) {
             return ['success' => false, 'httpCode' => 400,
-                'message' => 'Unable to clear the old queue. Queueing remains disabled.'];
+                'message' => 'Unable to clear the old queue. Previous settings remain active.'];
         }
 
         if (!jukeboxAtomicWriteJson($configFile, $newConfig)) {
@@ -1599,15 +1619,27 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
                 'message' => 'Unable to save jukebox settings.'];
         }
 
-        if (!$queueEnabled && !jukeboxClearQueue()) {
-            // The setting remains disabled even if a filesystem failure
-            // prevents clearing. A future enable must clear successfully.
+        $discardWaiting = !$queueEnabled || !$newAvailable ||
+            ($oldConfig['contentType'] ?? 'sequence') !== ($effectiveConfig['contentType'] ?? 'sequence');
+        if ($discardWaiting && !jukeboxClearQueue()) {
+            // The settings remain saved even if clearing the queue fails.
             return ['success' => false, 'httpCode' => 400,
-                'message' => 'Settings saved, but unable to clear the queue. Queueing is disabled; please save again.'];
+                'message' => !$queueEnabled
+                    ? 'Settings saved, but unable to clear the queue. Queueing is disabled; please save again.'
+                    : 'Settings saved, but unable to clear the unavailable jukebox queue. Please save again.'];
         }
 
-        return ['success' => true, 'httpCode' => 200,
+        $result = ['success' => true, 'httpCode' => 200,
             'message' => 'Jukebox settings saved.'];
+        // FPP cannot cancel a submitted insertion. Keep its journal even
+        // if the waiting queue was discarded or the configuration changed.
+        if ($discardWaiting) {
+            $result = array_merge($result, jukeboxAdvanceAdminNotice());
+            if (!empty($result['pendingInsertion'])) {
+                $result['message'] .= ' A song already handed to FPP may still play.';
+            }
+        }
+        return $result;
     } finally {
         jukeboxReleasePlaybackLock($lock);
     }
@@ -1620,13 +1652,13 @@ function jukeboxDiscardDisabledQueue()
         return jukeboxError('Unable to clear the disabled jukebox queue.');
     }
 
-    return json(array(
+    return json(array_merge(array(
         'success' => true,
         'queued' => false,
         'queueEnabled' => false,
         'queueLength' => 0,
         'message' => 'Queue is disabled.'
-    ));
+    ), jukeboxAdvanceAdminNotice()));
 }
 
 /*
@@ -1644,7 +1676,7 @@ function jukeboxDiscardUnavailableQueue($config)
         return jukeboxError('Unable to clear the jukebox queue.');
     }
 
-    return json(array(
+    return json(array_merge(array(
         'success' => true,
         'queued' => false,
         'available' => false,
@@ -1652,7 +1684,7 @@ function jukeboxDiscardUnavailableQueue($config)
         'scheduled' => jukeboxIsWithinSchedule($config),
         'queueLength' => 0,
         'message' => 'Jukebox is no longer available.'
-    ));
+    ), jukeboxAdvanceAdminNotice()));
 }
 
 /**
@@ -1692,6 +1724,12 @@ function jukeboxAdvanceQueuePlan($config, $status, $queue)
         (int) $secondsRemaining < 1 ||
         (int) $secondsRemaining > 3
     ) {
+        return null;
+    }
+
+    // FPP reports whole seconds. Allow one additional second for rounding
+    // and avoid committing a song that may start outside scheduled hours.
+    if (!jukeboxIsWithinSchedule($config, time() + (int) $secondsRemaining + 1)) {
         return null;
     }
 
@@ -1781,6 +1819,19 @@ function jukeboxLoadAdvanceState()
         return null;
     }
     return $state;
+}
+
+/** Read-only metadata for queue and administrative responses. */
+function jukeboxAdvanceAdminNotice()
+{
+    $state = jukeboxLoadAdvanceState();
+    if ($state === null) {
+        return ['pendingInsertionUnknown' => true];
+    }
+    return $state === [] ? [] : [
+        'pendingInsertion' => true,
+        'pendingSequence' => $state['nextSequence'],
+    ];
 }
 
 function jukeboxSaveAdvanceState($state)
@@ -1884,6 +1935,19 @@ function jukeboxProcessAdvanceQueue()
         if ($state === null) {
             return jukeboxError('Unable to read the pending insertion.');
         }
+        $config = jukeboxLoadConfig();
+        if (empty($config['enabled']) || empty($config['queueEnabled']) ||
+            !jukeboxIsWithinSchedule($config)) {
+            // Clear only waiting work, never the journal. The submitted
+            // song may still start, even after closing scheduled hours.
+            if (jukeboxLoadQueue() !== [] && !jukeboxClearQueue()) {
+                return jukeboxError('Unable to clear the unavailable jukebox queue.');
+            }
+            if ($state === []) {
+                return json(['success' => true, 'advanceState' => 'ineligible']);
+            }
+        }
+
         if (($state['phase'] ?? null) === 'confirmed') {
             return jukeboxFinishAdvance($state);
         }
@@ -1937,6 +2001,19 @@ function jukeboxProcessAdvanceQueue()
             return jukeboxError('Unable to save the pending insertion.');
         }
 
+        // Check settings and the schedule again immediately before the
+        // irreversible command. A journal saved but never sent can safely
+        // be released; no FPP command has been attempted yet.
+        $freshConfig = jukeboxLoadConfig();
+        $freshPlan = jukeboxAdvanceQueuePlan($freshConfig, $status, $queue);
+        if ($freshPlan === null || $freshPlan['url'] !== $plan['url'] ||
+            $freshConfig['backgroundSequence'] !== $config['backgroundSequence']) {
+            if (!jukeboxSaveAdvanceState([])) {
+                return jukeboxError('Unable to release the unsent insertion.');
+            }
+            return json(['success' => true, 'advanceState' => 'ineligible']);
+        }
+
         // Never retry a command solely because the HTTP response failed.
         $result = jukeboxFppRequest($plan['url'], 1);
         return json(['success' => true, 'advanceState' => 'pending',
@@ -1981,6 +2058,19 @@ function jukeboxPlayNextQueued()
         $queue = jukeboxLoadQueue();
         if ($queue === null) {
             return jukeboxError('Unable to read the jukebox queue.');
+        }
+
+        $advanceState = jukeboxLoadAdvanceState();
+        if ($advanceState === null) {
+            return jukeboxError('Unable to read the pending insertion.');
+        }
+        if ($advanceState !== []) {
+            // FPP may be turning over from the previous song. Never issue
+            // an immediate command while its after-current slot is committed.
+            return json(array_merge([
+                'success' => true, 'queued' => false, 'alreadyPlaying' => true,
+                'message' => 'A queued song has already been handed to FPP.'
+            ], jukeboxAdvanceAdminNotice()));
         }
 
         // Nothing waiting.
@@ -2132,12 +2222,26 @@ function jukeboxGetQueue()
             )
         );
 
-    return json(array(
+    // Hide the private reservation identifier; only expose whether this
+    // particular row is committed, even when duplicate titles exist.
+    $advanceState = jukeboxLoadAdvanceState();
+    foreach ($queue as &$item) {
+        if (is_array($item) && isset($item['advanceToken'])) {
+            if (is_array($advanceState) && $advanceState !== [] &&
+                $item['advanceToken'] === $advanceState['token']) {
+                $item['committed'] = true;
+            }
+            unset($item['advanceToken']);
+        }
+    }
+    unset($item);
+
+    return json(array_merge(array(
         'success' => true,
         'queue' => $queue,
         'queueLength' => count($queue),
         'queueLimit' => $queueLimit
-    ));
+    ), jukeboxAdvanceAdminNotice()));
 }
 
 // Remove queue item
@@ -2187,6 +2291,15 @@ function jukeboxRemoveQueueItem()
         if ($expectedSequence !== null &&
             ($queue[$index]['sequence'] ?? null) !== $expectedSequence) {
             return jukeboxError('The queue has changed. Please refresh and try again.', 409);
+        }
+
+        $advanceState = jukeboxLoadAdvanceState();
+        if ($advanceState === null) {
+            return jukeboxError('Unable to read the pending insertion.');
+        }
+        if ($advanceState !== [] &&
+            ($queue[$index]['advanceToken'] ?? null) === $advanceState['token']) {
+            return jukeboxError('This song has already been handed to FPP and cannot be cancelled.', 409);
         }
 
         // Remove the item.
@@ -2326,11 +2439,12 @@ function jukeboxClearQueueApi()
             );
         }
 
-        return json(array(
+        // Clearing waiting work does not cancel the FPP insertion.
+        return json(array_merge(array(
             'success' => true,
             'queueLength' => 0,
             'cleared' => true
-        ));
+        ), jukeboxAdvanceAdminNotice()));
     } finally {
         jukeboxReleasePlaybackLock($playbackLock);
     }
