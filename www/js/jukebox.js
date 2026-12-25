@@ -73,6 +73,12 @@ let attractSelectionLockedUntil = 0;
 
 let songStatusOptions = { highlightPlaying: true, highlightQueued: true, showQueuePositions: true };
 let songStatusQueue = [];
+let showMostPopular = true;
+let songLayout = 'grid';
+
+function popularBadgeMarkup(isPopular) {
+    return showMostPopular && isPopular === true ? `<span class="jukebox-popular-badge"><span class="jukebox-popular-icon">★</span><span>Most Popular</span></span>` : '';
+}
 
 function updateSongStatusIndicators() {
     const positions = new Map();
@@ -311,6 +317,8 @@ async function loadConfiguration() {
         highlightQueued: data.config.ui.highlightQueued !== false,
         showQueuePositions: data.config.ui.showQueuePositions !== false
     };
+    showMostPopular = data.config.ui.showMostPopular !== false;
+    songLayout = data.config.ui.layout === 'list' ? 'list' : 'grid';
     applyJukeboxTheme(data.config.theme);
     document.getElementById('sequenceGrid')?.classList.toggle(
         'jukebox-list', data.config.ui.layout === 'list'
@@ -444,17 +452,13 @@ function renderSequences(sequences) {
 
             // Card content
             button.innerHTML = `
-                ${sequence.mostPopular ? `
-                    <div class="jukebox-popular-badge">
-                        <span class="jukebox-popular-icon">★</span>
-                        <span>Most Popular</span>
-                    </div>
-                ` : ``}
+                ${songLayout === 'grid' ? popularBadgeMarkup(sequence.mostPopular) : ''}
 
                 <div class="jukebox-sequence-overlay">
                     <div class="jukebox-sequence-title">
                         ${escapeHtml(sequence.title)}
                         <span class="jukebox-song-status" hidden></span>
+                        ${songLayout === 'list' ? popularBadgeMarkup(sequence.mostPopular) : ''}
                     </div>
                 </div>
             `;
@@ -3252,6 +3256,7 @@ function applyJukeboxTheme(theme) {
 
 // Refresh Most Popular badge without rebuilding song tiles
 async function refreshMostPopularBadge() {
+    if (!showMostPopular) return;
     const container = document.getElementById(
         'sequenceGrid'
     );
@@ -3278,6 +3283,8 @@ async function refreshMostPopularBadge() {
             return;
         }
 
+        if (!showMostPopular) return;
+
         // Find the current most popular sequence
         const mostPopular = data.sequences.find(
             sequence => sequence.mostPopular === true
@@ -3296,7 +3303,7 @@ async function refreshMostPopularBadge() {
 
             const isMostPopular =
                 mostPopular &&
-                button.dataset.sequenceId === mostPopular.id;
+                button.dataset.sequenceId === String(mostPopular.id);
 
             // Remove badge if no longer most popular
             if (!isMostPopular) {
@@ -3313,7 +3320,7 @@ async function refreshMostPopularBadge() {
             }
 
             // Add the new badge
-            const newBadge = document.createElement('div');
+            const newBadge = document.createElement('span');
 
             newBadge.className = 'jukebox-popular-badge';
 
@@ -3322,7 +3329,11 @@ async function refreshMostPopularBadge() {
                 <span>Most Popular</span>
             `;
 
-            button.prepend(newBadge);
+            if (songLayout === 'list') {
+                button.querySelector('.jukebox-sequence-title')?.appendChild(newBadge);
+            } else {
+                button.prepend(newBadge);
+            }
         });
 
     } catch (error) {
@@ -3335,6 +3346,7 @@ async function refreshMostPopularBadge() {
 
 function startPopularBadgeMonitor() {
     clearInterval(popularBadgeTimer);
+    if (!showMostPopular) return;
 
     popularBadgeTimer = setInterval(
         refreshMostPopularBadge,
