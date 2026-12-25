@@ -242,6 +242,7 @@ if (
             'highlightPlaying' => isset($_POST['highlightPlaying']),
             'highlightQueued' => isset($_POST['highlightQueued']),
             'showQueuePositions' => isset($_POST['showQueuePositions']),
+            'showMostPopular' => isset($_POST['showMostPopular']),
             "hideClock" => isset($_POST['hideClock']),
             "hideAttractScreen" => isset($_POST['hideAttractScreen']),
         ],
@@ -1132,7 +1133,8 @@ usort(
                     <?php foreach ([
                         'highlightPlaying' => 'Highlight currently playing song',
                         'highlightQueued' => 'Highlight queued songs',
-                        'showQueuePositions' => 'Show queue positions'
+                        'showQueuePositions' => 'Show queue positions',
+                        'showMostPopular' => 'Show Most Popular badge'
                     ] as $key => $label): ?>
                         <div class="form-check mb-2" style="clear: both; display: flex; align-items: center; gap: 10px; padding-left: 0;">
                             <input class="form-check-input" style="position: static; margin: 0; float: none;" type="checkbox"
