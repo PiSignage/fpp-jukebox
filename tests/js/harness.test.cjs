@@ -52,3 +52,76 @@ test('timers and Date.now use the same deterministic test clock', async () => {
     assert.equal(browser.run('ticks'), 2);
     browser.assertConsumed();
 });
+
+
+// Exercise the production indicator renderer using isolated song button doubles.
+async function indicatorHarness() {
+    const browser = await createBrowserHarness();
+    browser.run(`
+        let indicatorButtons = ['A', 'B', 'C'].map(id => {
+            const classes = new Set();
+            const label = { textContent: '', hidden: true };
+            return {
+                dataset: { sequenceId: id }, classes, label,
+                classList: { toggle(name, enabled) {
+                    if (enabled) classes.add(name); else classes.delete(name);
+                } },
+                querySelector(selector) {
+                    return selector === '.jukebox-song-status' ? label : null;
+                }
+            };
+        });
+        const originalQuery = document.querySelectorAll;
+        document.querySelectorAll = selector => selector === '#sequenceGrid .jukebox-sequence'
+            ? indicatorButtons : originalQuery(selector);
+    `);
+    return browser;
+}
+
+function indicator(browser, index) {
+    return JSON.parse(browser.run(`JSON.stringify({
+        playing: indicatorButtons[${index}].classes.has('song-is-playing'),
+        queued: indicatorButtons[${index}].classes.has('song-is-queued'),
+        text: indicatorButtons[${index}].label.textContent,
+        hidden: indicatorButtons[${index}].label.hidden
+    })`));
+}
+
+test('song indicators distinguish confirmed playback from pending playback', async () => {
+    const browser = await indicatorHarness();
+    browser.run('currentSequence = {id:"A"}; playbackStarted = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).hidden, true);
+    browser.run('playbackStarted = true; updateSelectionNowPlaying()');
+    assert.deepEqual(indicator(browser, 0), {playing:true, queued:false, text:'Now Playing', hidden:false});
+    assert.equal(indicator(browser, 1).hidden, true);
+    browser.run('currentSequence = null; updateSelectionNowPlaying()');
+    assert.equal(indicator(browser, 0).hidden, true);
+    browser.assertConsumed();
+});
+
+test('queue indicators show duplicate positions and simultaneous playback', async () => {
+    const browser = await indicatorHarness();
+    browser.run('queueEnabled = true; currentSequence = {id:"A"}; playbackStarted = true; songStatusQueue = [{sequence:"A"},{sequence:"B"},{sequence:"A"}]; updateSongStatusIndicators()');
+    assert.deepEqual(indicator(browser, 0), {playing:true, queued:true, text:'Now Playing | Queued ×2 · 1, 3', hidden:false});
+    assert.equal(indicator(browser, 1).text, 'Queued · 2');
+    browser.run('songStatusQueue.shift(); updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 1).text, 'Queued · 1');
+    assert.equal(indicator(browser, 0).text, 'Now Playing | Queued · 2');
+    browser.run('hideQueue()');
+    assert.equal(indicator(browser, 1).hidden, true);
+    assert.equal(indicator(browser, 0).text, 'Now Playing');
+    browser.assertConsumed();
+});
+
+test('song indicator settings independently hide playback, queue and positions', async () => {
+    const browser = await indicatorHarness();
+    browser.run('queueEnabled = true; currentSequence = {id:"A"}; playbackStarted = true; songStatusQueue = [{sequence:"A"},{sequence:"A"}]; songStatusOptions.showQueuePositions = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Now Playing | Queued ×2');
+    browser.run('songStatusOptions.highlightPlaying = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Queued ×2');
+    browser.run('songStatusOptions.highlightQueued = false; updateSongStatusIndicators()');
+    assert.deepEqual(indicator(browser, 0), {playing:false, queued:false, text:'', hidden:true});
+    browser.run('songStatusOptions.highlightQueued = true; queueEnabled = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).hidden, true);
+    browser.assertConsumed();
+});

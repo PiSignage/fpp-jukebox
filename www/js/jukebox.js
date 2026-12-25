@@ -71,6 +71,39 @@ const POPULAR_BADGE_REFRESH_INTERVAL = 30000;
 
 let attractSelectionLockedUntil = 0;
 
+let songStatusOptions = { highlightPlaying: true, highlightQueued: true, showQueuePositions: true };
+let songStatusQueue = [];
+
+function updateSongStatusIndicators() {
+    const positions = new Map();
+    if (queueEnabled && songStatusOptions.highlightQueued) {
+        songStatusQueue.forEach((item, index) => {
+            if (typeof item.sequence !== 'string') return;
+            if (!positions.has(item.sequence)) positions.set(item.sequence, []);
+            positions.get(item.sequence).push(index + 1);
+        });
+    }
+    document.querySelectorAll('#sequenceGrid .jukebox-sequence').forEach(button => {
+        const id = button.dataset.sequenceId;
+        const playing = songStatusOptions.highlightPlaying && playbackStarted &&
+            currentSequence !== null && String(currentSequence.id) === id;
+        const queued = positions.get(id) || [];
+        button.classList.toggle('song-is-playing', playing);
+        button.classList.toggle('song-is-queued', queued.length > 0);
+        const label = button.querySelector('.jukebox-song-status');
+        if (!label) return;
+        const labels = [];
+        if (playing) labels.push('Now Playing');
+        if (queued.length) {
+            labels.push('Queued' + (queued.length > 1 ? ' ×' + queued.length : '') +
+                (songStatusOptions.showQueuePositions ? ' · ' + queued.join(', ') : ''));
+        }
+        const text = labels.join(' | ');
+        if (label.textContent !== text) label.textContent = text;
+        label.hidden = !text;
+    });
+}
+
 let uiHideClock = false;
 let uiHideAttractScreen = false;
 
@@ -273,7 +306,15 @@ async function loadConfiguration() {
     uiHideAttractScreen =
         data.config.ui.hideAttractScreen === true;
     updateJukeboxClock();
+    songStatusOptions = {
+        highlightPlaying: data.config.ui.highlightPlaying !== false,
+        highlightQueued: data.config.ui.highlightQueued !== false,
+        showQueuePositions: data.config.ui.showQueuePositions !== false
+    };
     applyJukeboxTheme(data.config.theme);
+    document.getElementById('sequenceGrid')?.classList.toggle(
+        'jukebox-list', data.config.ui.layout === 'list'
+    );
 
     // If click is not hidden
     if (!uiHideClock) {
@@ -413,6 +454,7 @@ function renderSequences(sequences) {
                 <div class="jukebox-sequence-overlay">
                     <div class="jukebox-sequence-title">
                         ${escapeHtml(sequence.title)}
+                        <span class="jukebox-song-status" hidden></span>
                     </div>
                 </div>
             `;
@@ -436,6 +478,7 @@ function renderSequences(sequences) {
             );
         }
     );
+    updateSongStatusIndicators();
 }
 
 // Discard status requests issued before a newly accepted playback command.
@@ -1567,6 +1610,7 @@ function updatePlayingLockout(seconds) {
 }
 
 function updateSelectionNowPlaying() {
+    updateSongStatusIndicators();
     const container =
         document.getElementById(
             'selectionNowPlaying'
@@ -1957,6 +2001,9 @@ async function loadQueue() {
 
         const queue =
             data.queue || [];
+
+        songStatusQueue = Array.isArray(queue) ? queue : [];
+        updateSongStatusIndicators();
 
         const queueLength =
             data.queueLength || 0;
@@ -2536,6 +2583,8 @@ function startSharedPlaybackMonitor() {
 restoreInitialPlayback();
 
 function hideQueue() {
+    songStatusQueue = [];
+    updateSongStatusIndicators();
     isQueueFull = false;
     updateAttractScreenMessage();
 
@@ -3117,7 +3166,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#222222',
             text: '#ffffff',
             accent: '#ffffff',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#ffffff',
+            queuedBorder: '#b0b0b0'
         },
 
         christmas: {
@@ -3125,7 +3176,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#214331',
             text: '#ffffff',
             accent: '#e53935',
-            accentText: '#ffffff'
+            accentText: '#ffffff',
+            playingBorder: '#ff7774',
+            queuedBorder: '#f5d078'
         },
 
         halloween: {
@@ -3133,7 +3186,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#2d193d',
             text: '#ffffff',
             accent: '#ff7518',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#ff9b50',
+            queuedBorder: '#d8b4fe'
         },
 
         ocean: {
@@ -3141,7 +3196,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#193653',
             text: '#ffffff',
             accent: '#38bdf8',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#38bdf8',
+            queuedBorder: '#a5d8ff'
         },
 
         purple: {
@@ -3149,7 +3206,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#39264a',
             text: '#ffffff',
             accent: '#c084fc',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#c084fc',
+            queuedBorder: '#f0abfc'
         }
     };
 
@@ -3173,7 +3232,9 @@ function applyJukeboxTheme(theme) {
         cardBackground: '--jukebox-card-background',
         text: '--jukebox-text',
         accent: '--jukebox-accent',
-        accentText: '--jukebox-accent-text'
+        accentText: '--jukebox-accent-text',
+        playingBorder: '--jukebox-playing-border',
+        queuedBorder: '--jukebox-queued-border'
     };
 
     const root = document.documentElement;

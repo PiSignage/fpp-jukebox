@@ -137,4 +137,46 @@ final class ConfigurationTest extends TestCase
         $this->sandbox->config(['title' => 'Current title', 'jukeboxTitle' => 'Legacy title']);
         self::assertSame('Current title', $this->loaded()['title']);
     }
+
+    public function testLayoutAndStatusOptionsArePreserved(): void
+    {
+        $ui = ['layout' => 'list', 'highlightPlaying' => false,
+            'highlightQueued' => false, 'showQueuePositions' => false];
+        $this->sandbox->config(['ui' => $ui]);
+        $config = $this->loaded();
+        foreach ($ui as $key => $value) {
+            self::assertSame($value, $config['ui'][$key]);
+        }
+    }
+
+    public function testInvalidLayoutAndStatusOptionsUseDefaults(): void
+    {
+        $this->sandbox->config(['ui' => ['layout' => ['list'],
+            'highlightPlaying' => 'false', 'highlightQueued' => 0,
+            'showQueuePositions' => null]]);
+        $ui = $this->loaded()['ui'];
+        self::assertSame('grid', $ui['layout']);
+        self::assertTrue($ui['highlightPlaying']);
+        self::assertTrue($ui['highlightQueued']);
+        self::assertTrue($ui['showQueuePositions']);
+    }
+
+    public function testLegacyCustomThemeInheritsStatusColours(): void
+    {
+        $this->sandbox->config(['theme' => ['preset' => 'custom',
+            'accent' => '#123456', 'text' => '#abcdef']]);
+        $theme = $this->loaded()['theme'];
+        self::assertSame('#123456', $theme['playingBorder']);
+        self::assertSame('#abcdef', $theme['queuedBorder']);
+    }
+
+    public function testCustomStatusColoursAreValidated(): void
+    {
+        $this->sandbox->config(['theme' => ['preset' => 'custom',
+            'text' => '#abcdef', 'playingBorder' => '#AABBCC',
+            'queuedBorder' => 'invalid']]);
+        $theme = $this->loaded()['theme'];
+        self::assertSame('#aabbcc', $theme['playingBorder']);
+        self::assertSame('#abcdef', $theme['queuedBorder']);
+    }
 }

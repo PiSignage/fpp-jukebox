@@ -21,7 +21,9 @@ $themePresets = [
         'cardBackground' => '#222222',
         'text' => '#ffffff',
         'accent' => '#ffffff',
-        'accentText' => '#000000'
+        'accentText' => '#000000',
+        'playingBorder' => '#ffffff',
+        'queuedBorder' => '#b0b0b0'
     ],
 
     'christmas' => [
@@ -30,7 +32,9 @@ $themePresets = [
         'cardBackground' => '#214331',
         'text' => '#ffffff',
         'accent' => '#e53935',
-        'accentText' => '#ffffff'
+        'accentText' => '#ffffff',
+        'playingBorder' => '#ff7774',
+        'queuedBorder' => '#f5d078'
     ],
 
     'ocean' => [
@@ -39,7 +43,9 @@ $themePresets = [
         'cardBackground' => '#193653',
         'text' => '#ffffff',
         'accent' => '#38bdf8',
-        'accentText' => '#000000'
+        'accentText' => '#000000',
+        'playingBorder' => '#38bdf8',
+        'queuedBorder' => '#a5d8ff'
     ],
 
     'purple' => [
@@ -48,7 +54,9 @@ $themePresets = [
         'cardBackground' => '#39264a',
         'text' => '#ffffff',
         'accent' => '#c084fc',
-        'accentText' => '#000000'
+        'accentText' => '#000000',
+        'playingBorder' => '#c084fc',
+        'queuedBorder' => '#f0abfc'
     ],
     'halloween' => [
         'name' => 'Halloween',
@@ -56,7 +64,9 @@ $themePresets = [
         'cardBackground' => '#2D193D',
         'text' => '#FFFFFF',
         'accent' => '#FF7518',
-        'accentText' => '#000000'
+        'accentText' => '#000000',
+        'playingBorder' => '#ff9b50',
+        'queuedBorder' => '#d8b4fe'
     ],
 ];
 
@@ -130,7 +140,9 @@ if (
         'cardBackground' => '#222222',
         'text' => '#ffffff',
         'accent' => '#ffffff',
-        'accentText' => '#000000'
+        'accentText' => '#000000',
+        'playingBorder' => '#ffffff',
+        'queuedBorder' => '#b0b0b0'
     );
 
     // Preserve existing custom colours.
@@ -225,6 +237,11 @@ if (
         'qrcode' => $qrcodeConfig,
         'theme' => $themeConfig,
         'ui' => [
+            'layout' => in_array($_POST['jukeboxLayout'] ?? '', ['grid', 'list'], true)
+                ? $_POST['jukeboxLayout'] : 'grid',
+            'highlightPlaying' => isset($_POST['highlightPlaying']),
+            'highlightQueued' => isset($_POST['highlightQueued']),
+            'showQueuePositions' => isset($_POST['showQueuePositions']),
             "hideClock" => isset($_POST['hideClock']),
             "hideAttractScreen" => isset($_POST['hideAttractScreen']),
         ],
@@ -667,6 +684,14 @@ usort(
         font-weight: 600;
     }
 
+    .theme-preview-playing {
+        box-shadow: inset 0 0 0 3px var(--preview-playing-border, var(--preview-accent));
+    }
+
+    .theme-preview-queued {
+        box-shadow: inset 0 0 0 3px var(--preview-queued-border, var(--preview-text));
+    }
+
     .theme-preview-panel {
         display: flex;
         align-items: center;
@@ -1093,6 +1118,32 @@ usort(
                     </div>
                 </div>
 
+                <div class="form-group">
+                    <label for="jukeboxLayout">Jukebox Layout</label>
+                    <select name="jukeboxLayout" id="jukeboxLayout" class="form-control">
+                        <option value="grid" <?= $config['ui']['layout'] === 'grid' ? 'selected' : '' ?>>Grid Layout</option>
+                        <option value="list" <?= $config['ui']['layout'] === 'list' ? 'selected' : '' ?>>List Layout</option>
+                    </select>
+                    <div class="form-text">Choose how songs are displayed on the touchscreen.</div>
+                </div>
+
+                <div class="mb-3">
+                    <h4>Song Status Indicators</h4>
+                    <?php foreach ([
+                        'highlightPlaying' => 'Highlight currently playing song',
+                        'highlightQueued' => 'Highlight queued songs',
+                        'showQueuePositions' => 'Show queue positions'
+                    ] as $key => $label): ?>
+                        <div class="form-check mb-2" style="clear: both; display: flex; align-items: center; gap: 10px; padding-left: 0;">
+                            <input class="form-check-input" style="position: static; margin: 0; float: none;" type="checkbox"
+                                name="<?= $key ?>" id="<?= $key ?>"
+                                <?= !empty($config['ui'][$key]) ? 'checked' : '' ?>>
+                            <label class="form-check-label" style="margin: 0;" for="<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                        </div>
+                    <?php endforeach; ?>
+                    <div class="form-text">Queue positions are displayed when queued song highlighting is enabled.</div>
+                </div>
+
                 <!-- Hide Clock -->
                 <div class="mb-3">
                     <div class="form-check">
@@ -1341,6 +1392,8 @@ usort(
                                 'text' => 'Text Colour',
                                 'accent' => 'Accent Colour',
                                 'accentText' => 'Accent Text Colour',
+                                'playingBorder' => 'Now Playing Border Colour',
+                                'queuedBorder' => 'Queued Song Border Colour',
                             ];
                             ?>
 
@@ -1395,8 +1448,8 @@ usort(
                                 </div>
 
                                 <div class="theme-preview-grid">
-                                    <div class="theme-preview-card">Song One</div>
-                                    <div class="theme-preview-card">Song Two</div>
+                                    <div class="theme-preview-card theme-preview-playing">Song One<br>Now Playing</div>
+                                    <div class="theme-preview-card theme-preview-queued">Song Two<br>Queued · 1</div>
                                     <div class="theme-preview-card">Song Three</div>
                                     <div class="theme-preview-card">Song Four</div>
                                 </div>
@@ -2504,7 +2557,9 @@ usort(
             'cardBackground',
             'text',
             'accent',
-            'accentText'
+            'accentText',
+            'playingBorder',
+            'queuedBorder'
         ];
 
         const cssVariables = {
@@ -2512,7 +2567,9 @@ usort(
             cardBackground: '--preview-card',
             text: '--preview-text',
             accent: '--preview-accent',
-            accentText: '--preview-accent-text'
+            accentText: '--preview-accent-text',
+            playingBorder: '--preview-playing-border',
+            queuedBorder: '--preview-queued-border'
         };
 
         function getCustomThemeColours() {

@@ -7,6 +7,8 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 ## Features
 
 - Touchscreen guest interface
+- Configurable Grid or List song layout
+- Optional theme-aware Now Playing and queued song indicators with queue positions
 - Individual FPP sequence selection
 - Video content selection (configurable content type)
 - Enable/disable individual sequences
@@ -82,6 +84,18 @@ Guests can:
 - Wake the interface from its inactivity attract screen by interacting with it
 
 The interface continuously monitors FPP playback so it can react when a selected sequence starts and finishes. Multiple tablets connected to the same FPP instance share the current playback, queue and lockout state. A tablet can recover this information on refresh or after a temporary connection failure.
+
+### Song Layout and Status Indicators
+
+Choose **Grid** (the default artwork tile layout) or **List** (single-column rows with artwork and titles) in the administration settings. Save settings and refresh the touchscreen.
+
+The following options can be enabled independently:
+
+- Highlight the currently playing guest song with a solid outline and Now Playing label.
+- Highlight queued songs with a dashed outline and Queued label.
+- Show queue positions on queued songs.
+
+Duplicate queue entries show their count and, when enabled, all queue positions. If a song is both playing and queued, its playing outline takes precedence and both labels are displayed. Normal background playback is not highlighted. Indicators use the shared playback and queue state across connected touchscreens.
 
 ## Touchscreen Inactivity Behaviour
 
@@ -161,6 +175,8 @@ Select a preset from the theme dropdown in the administration interface. Alterna
 | Text | General interface text |
 | Accent | Highlights, indicators, and accent controls |
 | Accent Text | Text displayed on accent-coloured controls |
+| Playing Border | Currently playing song outline |
+| Queued Border | Queued song outline |
 
 The **Theme Preview** updates immediately when a preset or custom colour changes. It shows a sample jukebox layout without changing the live touchscreen.
 
