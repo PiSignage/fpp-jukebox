@@ -125,3 +125,15 @@ test('song indicator settings independently hide playback, queue and positions',
     assert.equal(indicator(browser, 0).hidden, true);
     browser.assertConsumed();
 });
+
+
+test('popular badge markup defaults on and respects the independent setting', async () => {
+    const browser = await createBrowserHarness();
+    assert.match(browser.run('popularBadgeMarkup(true)'), /Most Popular/);
+    assert.equal(browser.run('popularBadgeMarkup(false)'), '');
+    browser.run('showMostPopular = false');
+    assert.equal(browser.run('popularBadgeMarkup(true)'), '');
+    await browser.run('refreshMostPopularBadge()');
+    browser.run('startPopularBadgeMonitor()');
+    browser.assertConsumed();
+});
