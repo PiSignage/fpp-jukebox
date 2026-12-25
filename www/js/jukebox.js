@@ -274,6 +274,9 @@ async function loadConfiguration() {
         data.config.ui.hideAttractScreen === true;
     updateJukeboxClock();
     applyJukeboxTheme(data.config.theme);
+    document.getElementById('sequenceGrid')?.classList.toggle(
+        'jukebox-list', data.config.ui.layout === 'list'
+    );
 
     // If click is not hidden
     if (!uiHideClock) {
@@ -3117,7 +3120,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#222222',
             text: '#ffffff',
             accent: '#ffffff',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#ffffff',
+            queuedBorder: '#b0b0b0'
         },
 
         christmas: {
@@ -3125,7 +3130,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#214331',
             text: '#ffffff',
             accent: '#e53935',
-            accentText: '#ffffff'
+            accentText: '#ffffff',
+            playingBorder: '#ff7774',
+            queuedBorder: '#f5d078'
         },
 
         halloween: {
@@ -3133,7 +3140,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#2d193d',
             text: '#ffffff',
             accent: '#ff7518',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#ff9b50',
+            queuedBorder: '#d8b4fe'
         },
 
         ocean: {
@@ -3141,7 +3150,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#193653',
             text: '#ffffff',
             accent: '#38bdf8',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#38bdf8',
+            queuedBorder: '#a5d8ff'
         },
 
         purple: {
@@ -3149,7 +3160,9 @@ function applyJukeboxTheme(theme) {
             cardBackground: '#39264a',
             text: '#ffffff',
             accent: '#c084fc',
-            accentText: '#000000'
+            accentText: '#000000',
+            playingBorder: '#c084fc',
+            queuedBorder: '#f0abfc'
         }
     };
 
@@ -3173,7 +3186,9 @@ function applyJukeboxTheme(theme) {
         cardBackground: '--jukebox-card-background',
         text: '--jukebox-text',
         accent: '--jukebox-accent',
-        accentText: '--jukebox-accent-text'
+        accentText: '--jukebox-accent-text',
+        playingBorder: '--jukebox-playing-border',
+        queuedBorder: '--jukebox-queued-border'
     };
 
     const root = document.documentElement;
