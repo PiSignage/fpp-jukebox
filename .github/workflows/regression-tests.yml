@@ -4,8 +4,7 @@ on:
   push:
     branches:
       - main
-      - development/regression-tests
-      - development/seamless-queue
+      - 'development/**'
   pull_request:
     branches:
       - main
