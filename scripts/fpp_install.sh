@@ -81,11 +81,17 @@ cat > "$CONFIG" <<'JSONEOF'
         "panelBackground": "#252525",
         "text": "#ffffff",
         "accent": "#ffffff",
-        "accentText": "#000000"
+        "accentText": "#000000",
+        "playingBorder": "#ffffff",
+        "queuedBorder": "#b0b0b0"
     },
     "ui": {
         "hideClock": false,
-        "hideAttractScreen": false
+        "hideAttractScreen": false,
+        "layout": "grid",
+        "highlightPlaying": true,
+        "highlightQueued": true,
+        "showQueuePositions": true
     },
     "sequences": []
 }
