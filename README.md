@@ -94,6 +94,7 @@ The following options can be enabled independently:
 - Highlight the currently playing guest song with a solid outline and Now Playing label.
 - Highlight queued songs with a dashed outline and Queued label.
 - Show queue positions on queued songs.
+- Show Most Popular badge (enabled by default). Grid retains its existing badge; List displays a compact label below the title and playback or queue status. Disabling it does not affect play statistics.
 
 Duplicate queue entries show their count and, when enabled, all queue positions. If a song is both playing and queued, its playing outline takes precedence and both labels are displayed. Normal background playback is not highlighted. Indicators use the shared playback and queue state across connected touchscreens.
 
