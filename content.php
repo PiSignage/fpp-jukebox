@@ -1134,11 +1134,11 @@ usort(
                         'highlightQueued' => 'Highlight queued songs',
                         'showQueuePositions' => 'Show queue positions'
                     ] as $key => $label): ?>
-                        <div class="form-check">
-                            <input class="form-check-input mr-2" type="checkbox"
+                        <div class="form-check mb-2" style="clear: both; display: flex; align-items: center; gap: 10px; padding-left: 0;">
+                            <input class="form-check-input" style="position: static; margin: 0; float: none;" type="checkbox"
                                 name="<?= $key ?>" id="<?= $key ?>"
                                 <?= !empty($config['ui'][$key]) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                            <label class="form-check-label" style="margin: 0;" for="<?= $key ?>"><?= htmlspecialchars($label) ?></label>
                         </div>
                     <?php endforeach; ?>
                     <div class="form-text">Queue positions are displayed when queued song highlighting is enabled.</div>
