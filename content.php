@@ -225,6 +225,11 @@ if (
         'qrcode' => $qrcodeConfig,
         'theme' => $themeConfig,
         'ui' => [
+            'layout' => in_array($_POST['jukeboxLayout'] ?? '', ['grid', 'list'], true)
+                ? $_POST['jukeboxLayout'] : 'grid',
+            'highlightPlaying' => isset($_POST['highlightPlaying']),
+            'highlightQueued' => isset($_POST['highlightQueued']),
+            'showQueuePositions' => isset($_POST['showQueuePositions']),
             "hideClock" => isset($_POST['hideClock']),
             "hideAttractScreen" => isset($_POST['hideAttractScreen']),
         ],
@@ -1091,6 +1096,32 @@ usort(
                     <div class="form-text">
                         Allow the same sequence to be added to the queue more than once.
                     </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="jukeboxLayout">Jukebox Layout</label>
+                    <select name="jukeboxLayout" id="jukeboxLayout" class="form-control">
+                        <option value="grid" <?= $config['ui']['layout'] === 'grid' ? 'selected' : '' ?>>Grid Layout</option>
+                        <option value="list" <?= $config['ui']['layout'] === 'list' ? 'selected' : '' ?>>List Layout</option>
+                    </select>
+                    <div class="form-text">Choose how songs are displayed on the touchscreen.</div>
+                </div>
+
+                <div class="mb-3">
+                    <h4>Song Status Indicators</h4>
+                    <?php foreach ([
+                        'highlightPlaying' => 'Highlight currently playing song',
+                        'highlightQueued' => 'Highlight queued songs',
+                        'showQueuePositions' => 'Show queue positions'
+                    ] as $key => $label): ?>
+                        <div class="form-check">
+                            <input class="form-check-input mr-2" type="checkbox"
+                                name="<?= $key ?>" id="<?= $key ?>"
+                                <?= !empty($config['ui'][$key]) ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                        </div>
+                    <?php endforeach; ?>
+                    <div class="form-text">Queue positions are displayed when queued song highlighting is enabled.</div>
                 </div>
 
                 <!-- Hide Clock -->
