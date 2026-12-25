@@ -41,6 +41,8 @@ function jukeboxDefaultConfig()
             "text" => "#ffffff",
             "accent" => "#ffffff",
             "accentText" => "#000000",
+            "playingBorder" => "#ffffff",
+            "queuedBorder" => "#b0b0b0",
         ],
         "ui" => [
             "layout" => "grid",
@@ -82,6 +84,15 @@ function jukeboxMergeConfig(array $saved)
             $group = [];
         }
         $config[$key] = array_replace($defaults[$key], $group);
+    }
+
+    foreach (['playingBorder' => 'accent', 'queuedBorder' => 'text'] as $key => $fallback) {
+        $colour = $saved['theme'][$key] ?? null;
+        if (!is_string($colour) || !preg_match('/^#[0-9a-fA-F]{6}$/D', $colour)) {
+            $colour = ($config['theme']['preset'] === 'custom') ? $config['theme'][$fallback] : $defaults['theme'][$key];
+        }
+        $config['theme'][$key] = is_string($colour) && preg_match('/^#[0-9a-fA-F]{6}$/D', $colour)
+            ? strtolower($colour) : $defaults['theme'][$key];
     }
 
     if (!in_array($config['ui']['layout'], ['grid', 'list'], true)) {
