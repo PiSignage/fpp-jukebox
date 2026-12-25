@@ -1620,3 +1620,34 @@ body:has(#attractScreen.is-open) .jukebox-clock {
     min-height: 0;
     padding-top: 8px;
 }
+
+
+/* Status outlines do not change card dimensions or intercept touches. */
+.jukebox-sequence.song-is-queued {
+    outline: 3px dashed var(--jukebox-queued-border, var(--jukebox-text));
+    outline-offset: -3px;
+}
+.jukebox-sequence.song-is-playing {
+    outline: 3px solid var(--jukebox-playing-border, var(--jukebox-accent));
+    outline-offset: -3px;
+}
+.jukebox-song-status {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: 6px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--jukebox-card-background);
+    color: var(--jukebox-text);
+    font-size: 0.8rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+.jukebox-song-status[hidden] {
+    display: none;
+}
+.jukebox-sequence:focus-visible {
+    outline: 3px solid var(--jukebox-accent);
+    outline-offset: 2px;
+}
