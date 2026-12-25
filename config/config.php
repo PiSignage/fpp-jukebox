@@ -49,6 +49,7 @@ function jukeboxDefaultConfig()
             "highlightPlaying" => true,
             "highlightQueued" => true,
             "showQueuePositions" => true,
+            "showMostPopular" => true,
             "hideClock" => false,
             "hideAttractScreen" => false,
         ],
@@ -99,7 +100,7 @@ function jukeboxMergeConfig(array $saved)
         $config['ui']['layout'] = 'grid';
     }
 
-    foreach (['highlightPlaying', 'highlightQueued', 'showQueuePositions'] as $key) {
+    foreach (['highlightPlaying', 'highlightQueued', 'showQueuePositions', 'showMostPopular'] as $key) {
         if (!is_bool($config['ui'][$key])) {
             $config['ui'][$key] = $defaults['ui'][$key];
         }
