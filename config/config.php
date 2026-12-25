@@ -43,6 +43,10 @@ function jukeboxDefaultConfig()
             "accentText" => "#000000",
         ],
         "ui" => [
+            "layout" => "grid",
+            "highlightPlaying" => true,
+            "highlightQueued" => true,
+            "showQueuePositions" => true,
             "hideClock" => false,
             "hideAttractScreen" => false,
         ],
@@ -78,6 +82,16 @@ function jukeboxMergeConfig(array $saved)
             $group = [];
         }
         $config[$key] = array_replace($defaults[$key], $group);
+    }
+
+    if (!in_array($config['ui']['layout'], ['grid', 'list'], true)) {
+        $config['ui']['layout'] = 'grid';
+    }
+
+    foreach (['highlightPlaying', 'highlightQueued', 'showQueuePositions'] as $key) {
+        if (!is_bool($config['ui'][$key])) {
+            $config['ui'][$key] = $defaults['ui'][$key];
+        }
     }
 
     return $config;
