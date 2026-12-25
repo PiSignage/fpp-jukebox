@@ -141,7 +141,7 @@ final class ConfigurationTest extends TestCase
     public function testLayoutAndStatusOptionsArePreserved(): void
     {
         $ui = ['layout' => 'list', 'highlightPlaying' => false,
-            'highlightQueued' => false, 'showQueuePositions' => false];
+            'highlightQueued' => false, 'showQueuePositions' => false, 'showMostPopular' => false];
         $this->sandbox->config(['ui' => $ui]);
         $config = $this->loaded();
         foreach ($ui as $key => $value) {
@@ -153,12 +153,13 @@ final class ConfigurationTest extends TestCase
     {
         $this->sandbox->config(['ui' => ['layout' => ['list'],
             'highlightPlaying' => 'false', 'highlightQueued' => 0,
-            'showQueuePositions' => null]]);
+            'showQueuePositions' => null, 'showMostPopular' => 'false']]);
         $ui = $this->loaded()['ui'];
         self::assertSame('grid', $ui['layout']);
         self::assertTrue($ui['highlightPlaying']);
         self::assertTrue($ui['highlightQueued']);
         self::assertTrue($ui['showQueuePositions']);
+        self::assertTrue($ui['showMostPopular']);
     }
 
     public function testLegacyCustomThemeInheritsStatusColours(): void
