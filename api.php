@@ -1300,6 +1300,11 @@ function jukeboxStatsDatabase()
     $connection = new PDO('sqlite:' . preg_replace('/\.json$/', '.sqlite', JUKEBOX_STATS_FILE));
     $connection->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $connection->exec('PRAGMA busy_timeout = 3000');
+    // An initialized database does not need a migration write lock on reads.
+    if ((int)$connection->query('PRAGMA user_version')->fetchColumn() === 3) {
+        $db = $connection;
+        return $db;
+    }
     $connection->exec('BEGIN IMMEDIATE');
     try {
         $version = (int)$connection->query('PRAGMA user_version')->fetchColumn();
