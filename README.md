@@ -410,20 +410,17 @@ Any active lockout is also restored.
 
 ## Play Statistics
 
-The plugin records play statistics for configured jukebox sequences.
+Open **Jukebox Statistics** from the FPP Status menu. The live Jukebox Status page remains separate and links to the report.
 
-Plays are recorded when a song actually starts, including songs started from the queue.
+- Select All time, Today, Yesterday, Last 7 days, Last 30 days or a custom date range.
+- Review confirmed starts, unique songs, accepted requests, queue depth and wait times, busiest hour, daily and hourly charts, and popular songs.
+- Filter recorded activity by event type or exact sequence filename. Load more retrieves older records.
+- Export song totals or all matching activity as CSV, including request IDs where available.
+- Refresh to retrieve current statistics. Reset permanently clears statistics and activity after confirmation.
 
-The administration status page includes:
+A confirmed start means FPP verified playback began, not that the song finished. Accepted requests and starts can occur on different days. Cancelled events represent removed waiting entries, not stopped playback. Background playback is excluded. Older records may lack detailed activity or request IDs; the report uses the FPP PHP timezone.
 
-- Plays today and yesterday
-- Plays over the last 7 and 30 days
-- Lifetime play count
-- Daily plays bar chart, switchable between 7 and 30 days
-- Most-played songs filtered by period
-- Most popular song today and yesterday, including tied first places
-
-Statistics refresh automatically while the admin status page is open. Daily history is recorded from the point at which daily tracking was introduced; older lifetime totals cannot be retroactively assigned to individual days. Administrators can reset the statistics.
+Statistics require PHP PDO SQLite. The existing JSON statistics file is imported automatically into the local SQLite database on first use and retained unchanged. Subsequent statistics writes use SQLite; configuration and queue storage remain unchanged. Back up the SQLite database before upgrading or resetting if history is important. A reset does not reimport the old JSON file.
 
 ## Admin Status
 
@@ -437,7 +434,7 @@ The plugin includes a live administration status page showing information such a
 - Jukebox playback
 - Queue information
 - Current/Now Playing information
-- Play statistics and daily history
+- Link to the dedicated statistics report
 
 The status page displays FPP playback and distinguishes configured background playback from guest jukebox playback.
 
@@ -526,10 +523,11 @@ These endpoints retrieve the queue, start the next queued song, process or recon
 
 ```text
 GET /statistics
+GET /statistics/activity
 POST /statistics/reset
 ```
 
-Returns or resets jukebox play statistics, including daily history, period totals, and per-song period counts.
+Returns or resets jukebox play statistics, including daily history, period totals, and per-song period counts. Activity accepts optional inclusive calendar dates `from` and `to` (YYYY-MM-DD), `kind` (accepted, started, cancelled), exact `sequence`, and `before` (the previous response's nextBefore cursor). Each page contains up to 100 records.
 
 ## FPP Integration
 
