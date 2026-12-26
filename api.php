@@ -76,6 +76,11 @@ function getEndpointsfppJukebox()
             'callback' => 'jukeboxGetStatistics'
         ),
         array(
+            'method' => 'GET',
+            'endpoint' => 'statistics/activity',
+            'callback' => 'jukeboxGetStatisticsActivity'
+        ),
+        array(
             'method' => 'POST',
             'endpoint' => 'statistics/reset',
             'callback' => 'jukeboxResetStatistics'
@@ -1222,6 +1227,44 @@ function jukeboxIsWithinSchedule($config, $timestamp = null)
  *
  * @return array
  */
+function jukeboxInsertActivity($db, $event)
+{
+    $stmt = $db->prepare('INSERT INTO stats_activity(timestamp,sequence,kind,wait_seconds,queue_depth) VALUES(?,?,?,?,?)');
+    $stmt->execute([$event['timestamp'], $event['sequence'], $event['kind'], $event['waitSeconds'] ?? null, $event['queueDepth'] ?? null]);
+}
+
+function jukeboxGetStatisticsActivity()
+{
+    try {
+        $db = jukeboxStatsDatabase();
+        $where = [];
+        $params = [];
+        foreach (['from', 'to'] as $key) {
+            $value = $_GET[$key] ?? '';
+            if ($value === '') continue;
+            if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) return jukeboxError('Invalid date.', 400);
+            $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+            if (!$date || $date->format('Y-m-d') !== $value) return jukeboxError('Invalid date.', 400);
+            $where[] = $key === 'from' ? 'timestamp >= ?' : 'timestamp < ?';
+            $params[] = ($key === 'from' ? $date : $date->modify('+1 day'))->getTimestamp();
+        }
+        if (isset($_GET['from'], $_GET['to']) && $_GET['from'] !== '' && $_GET['to'] !== '' && $_GET['from'] > $_GET['to']) return jukeboxError('Invalid date range.', 400);
+        $before = filter_var($_GET['before'] ?? PHP_INT_MAX, FILTER_VALIDATE_INT);
+        if ($before === false || $before < 1) return jukeboxError('Invalid cursor.', 400);
+        $where[] = 'id < ?';
+        $params[] = $before;
+        $stmt = $db->prepare('SELECT id,timestamp,sequence,kind,wait_seconds AS waitSeconds,queue_depth AS queueDepth FROM stats_activity WHERE ' . implode(' AND ', $where) . ' ORDER BY id DESC LIMIT 101');
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $more = count($rows) > 100;
+        if ($more) array_pop($rows);
+        return json(['success' => true, 'activity' => $rows, 'nextBefore' => $more ? (int)end($rows)['id'] : null]);
+    } catch (Throwable $error) {
+        error_log('FPP Jukebox activity: ' . $error->getMessage());
+        return jukeboxError('Statistics storage unavailable.', 503);
+    }
+}
+
 function jukeboxStatsDatabase()
 {
     static $db = null;
@@ -1254,8 +1297,19 @@ function jukeboxStatsDatabase()
             }
             jukeboxWriteStatsRows($connection, $legacy);
             $connection->exec('PRAGMA user_version = 1');
-        } elseif ($version !== 1) {
+        } elseif ($version !== 1 && $version !== 2) {
             throw new RuntimeException('Unsupported statistics schema version');
+        }
+        if ($version < 2) {
+            $connection->exec('CREATE TABLE stats_activity (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER NOT NULL, sequence TEXT NOT NULL, kind TEXT NOT NULL, wait_seconds INTEGER, queue_depth INTEGER)');
+            $connection->exec('CREATE INDEX stats_activity_time ON stats_activity(timestamp, id)');
+            $metadata = json_decode($connection->query('SELECT payload FROM stats_metadata WHERE id=1')->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+            foreach ($metadata['recentPlays'] ?? [] as $play) {
+                if (isset($play['timestamp'], $play['sequence'])) {
+                    jukeboxInsertActivity($connection, ['timestamp' => $play['timestamp'], 'sequence' => $play['sequence'], 'kind' => 'started', 'waitSeconds' => $play['waitSeconds'] ?? null]);
+                }
+            }
+            $connection->exec('PRAGMA user_version = 2');
         }
         $connection->exec('COMMIT');
     } catch (Throwable $error) {
@@ -1307,13 +1361,15 @@ function jukeboxLoadStats()
 }
 
 /** Callers serialize read/modify/write using the existing playback lock. */
-function jukeboxSaveStats($stats)
+function jukeboxSaveStats($stats, $activity = null, $resetActivity = false)
 {
     try {
         $db = jukeboxStatsDatabase();
         $db->beginTransaction();
         try {
             jukeboxWriteStatsRows($db, $stats);
+            if ($resetActivity) { $db->exec('DELETE FROM stats_activity'); }
+            if ($activity !== null) { jukeboxInsertActivity($db, $activity); }
             $db->commit();
             return true;
         } catch (Throwable $error) {
@@ -1353,7 +1409,7 @@ function jukeboxRecordAcceptedRequest($sequence, $queueLength)
         }
         $stats['daily'][$day]['detail'] = $detail;
         $stats['requestDetailSince'] ??= $now;
-        return jukeboxSaveStats($stats);
+        return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'accepted', 'queueDepth' => $queueLength]);
     } catch (Throwable $error) {
         error_log('FPP Jukebox request statistics: ' . $error->getMessage());
         return false;
@@ -1446,7 +1502,7 @@ function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
     }
 
     // Save statistics.
-    return jukeboxSaveStats($stats);
+    return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'started', 'waitSeconds' => $wait]);
 }
 
 /*
@@ -1465,7 +1521,7 @@ function jukeboxGetStatistics()
     }
 
     // Use the configured PHP timezone.
-    $today = new DateTimeImmutable('today');
+    $today = (new DateTimeImmutable('@' . time()))->setTimezone(new DateTimeZone(date_default_timezone_get()))->setTime(0, 0);
 
     $todayDate = $today->format('Y-m-d');
 
@@ -1577,6 +1633,8 @@ function jukeboxGetStatistics()
         'last30Days' => $last30Days,
         'dailyHistory' => $dailyHistory,
         'songPeriods' => $songPeriods,
+        'timezone' => date_default_timezone_get(),
+        'todayDate' => $todayDate,
         'detailSince' => $stats['detailSince'] ?? null,
         'requestDetailSince' => $stats['requestDetailSince'] ?? null,
         'dailyTotals' => array_map(static function ($day) { return ['plays' => (int)($day['totalPlays'] ?? 0), 'sequences' => $day['sequences'] ?? []]; }, $daily),
@@ -1618,7 +1676,7 @@ function jukeboxResetStatistics()
             $stats['lastAdvanceToken'] = $previous['lastAdvanceToken'];
         }
 
-        if (!jukeboxSaveStats($stats)) {
+        if (!jukeboxSaveStats($stats, null, true)) {
             return jukeboxError('Unable to reset jukebox statistics.');
         }
 
