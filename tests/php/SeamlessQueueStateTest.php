@@ -522,4 +522,24 @@ final class SeamlessQueueStateTest extends TestCase
         self::assertSame(0, $confirmed['queueLength']);
         $this->assertFppRequests($steps);
     }
+    public function testDetailedStatisticsCountConfirmedHandoffOnce(): void
+    {
+        $this->submitPending();
+        $this->sandbox->scriptFpp([$this->playingStep('Song B', 20)]);
+        $this->assertTick('started');
+        $stats = $this->sandbox->request('statistics')['body'];
+        self::assertSame(1, $stats['totalPlays']);
+        self::assertCount(1, $stats['recentPlays']);
+        self::assertSame('Song B', $stats['recentPlays'][0]['sequence']);
+        self::assertNull($stats['recentPlays'][0]['waitSeconds']);
+        $details = array_values($stats['dailyDetails']);
+        self::assertSame(1, array_sum($details[0]['hours']));
+        self::assertIsInt($stats['detailSince']);
+        $this->sandbox->request('statistics/reset', 'POST');
+        $reset = $this->sandbox->request('statistics')['body'];
+        self::assertSame(0, $reset['totalPlays']);
+        self::assertSame([], $reset['recentPlays']);
+        self::assertSame([], $reset['dailyDetails']);
+        self::assertNull($reset['detailSince']);
+    }
 }
