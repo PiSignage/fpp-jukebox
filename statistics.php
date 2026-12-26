@@ -20,20 +20,20 @@
         <div class="col-md-6"><div class="card p-3"><h4>Starts by hour</h4><canvas id="jrHourly"></canvas></div></div>
     </div>
     <div class="card p-3 mb-3"><h4>Popular songs</h4><div class="table-responsive"><table class="table"><thead><tr><th>Sequence</th><th>Starts</th><th>Share</th></tr></thead><tbody id="jrSongs"></tbody></table></div></div>
-    <div class="card p-3"><h4>Recent confirmed starts (up to 200 overall)</h4><div class="table-responsive"><table class="table"><thead><tr><th>Time</th><th>Sequence</th><th>Queue wait</th></tr></thead><tbody id="jrRecent"></tbody></table></div></div>
+    <div class="card p-3"><h4>Recorded activity</h4><div class="table-responsive"><table class="table"><thead><tr><th>Time</th><th>Sequence</th><th>Event</th><th>Queue wait</th><th>Queue depth</th></tr></thead><tbody id="jrRecent"></tbody></table></div><p id="jrActivityMessage" role="status"></p><div class="d-flex gap-2"><button class="btn btn-secondary" id="jrMore" disabled>Load more</button><button class="btn btn-secondary" id="jrActivityExport" disabled>Export loaded activity CSV</button></div></div>
 </div>
 <script src="/plugin.php?plugin=fpp-jukebox&file=js/vendor/chart.umd.min.js&nopage=1"></script>
 <script>
 (() => {
     const el = id => document.getElementById('jr' + id);
     const base = '/api/plugin/fpp-jukebox/statistics';
-    let data, songs = [], charts = [], busy = false;
+    let data, songs = [], charts = [], busy = false, activity = [], cursor = null, activityGeneration = 0;
     const day = d => [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
     function bounds() {
         const p = el('Period').value;
         if (p === 'all') return ['', ''];
         if (p === 'custom') return [el('From').value, el('To').value];
-        const end = new Date();
+        const end = new Date(data.todayDate + 'T12:00:00');
         if (p === 'yesterday') end.setDate(end.getDate()-1);
         const start = new Date(end);
         if (p === '7' || p === '30') start.setDate(start.getDate()-Number(p)+1);
@@ -51,6 +51,7 @@
         if (custom && (!from || !to || from > to)) {
             el('Message').textContent = 'Choose a valid date range.';
             el('Export').disabled = true;
+            activityGeneration++; activity=[]; cursor=null; el('Recent').replaceChildren(); el('More').disabled=true; el('ActivityExport').disabled=true;
             return;
         }
         const includes = d => (!from || d >= from) && (!to || d <= to);
@@ -84,17 +85,52 @@
         }
         el('Songs').replaceChildren();
         songs.forEach(([s,n]) => row(el('Songs'),[s,n,starts ? (100*n/starts).toFixed(1)+'%' : '—']));
-        el('Recent').replaceChildren();
-        (data.recentPlays || []).filter(p => includes(day(new Date(p.timestamp*1000)))).forEach(p => row(el('Recent'),[new Date(p.timestamp*1000).toLocaleString(),p.sequence,p.waitSeconds == null ? '—' : p.waitSeconds+'s']));
+        loadActivity(true);
         charts.forEach(c => c.destroy()); charts=[];
         if (typeof Chart !== 'undefined') {
             for (const [id,labels,values] of [['Daily',totals.map(x=>x[0]),totals.map(x=>x[1].plays)],['Hourly',hours.map((_,i)=>String(i).padStart(2,'0')+':00'),hours]]) {
                 charts.push(new Chart(el(id),{type:'bar',data:{labels,datasets:[{label:'Confirmed starts',data:values}]},options:{scales:{y:{beginAtZero:true,ticks:{precision:0}}}}}));
             }
         }
-        el('Message').textContent = 'Detailed request collection: '+(data.requestDetailSince ? new Date(data.requestDetailSince*1000).toLocaleString() : 'not yet started')+'. Older records may have incomplete detail. Date filters use browser calendar; daily totals use FPP calendar.';
+        el('Message').textContent = 'Detailed request collection: '+(data.requestDetailSince ? new Date(data.requestDetailSince*1000).toLocaleString() : 'not yet started')+'. Older records may have incomplete detail. Reporting timezone: '+data.timezone+' .';
         el('Export').disabled=false;
     }
+    const formatTime = timestamp => new Date(timestamp*1000).toLocaleString('en-GB',{timeZone:data.timezone});
+    async function loadActivity(reset) {
+        if (reset) {
+            activityGeneration++;
+            activity=[]; cursor=null; el('Recent').replaceChildren();
+        }
+        const generation=activityGeneration;
+        el('More').disabled=true; el('ActivityExport').disabled=true;
+        el('ActivityMessage').textContent='Loading activity…';
+        const [from,to]=bounds();
+        const params=new URLSearchParams({from,to});
+        if (cursor !== null) params.set('before',cursor);
+        try {
+            const response=await fetch(base+'/activity?'+params,{cache:'no-store'});
+            const result=await response.json();
+            if (!response.ok || !result.success) throw Error('Activity unavailable');
+            if (generation!==activityGeneration) return;
+            activity.push(...result.activity);
+            result.activity.forEach(p=>row(el('Recent'),[formatTime(p.timestamp),p.sequence,p.kind,p.waitSeconds ?? '—',p.queueDepth ?? '—']));
+            cursor=result.nextBefore;
+            el('More').disabled=cursor===null;
+            el('ActivityExport').disabled=!activity.length;
+            el('ActivityMessage').textContent=activity.length+' records loaded'+(cursor===null?'':' — more available')+'. Older history may be incomplete.';
+        } catch(e) {
+            if (generation!==activityGeneration) return;
+            el('ActivityMessage').textContent=e.message;
+            el('More').disabled=cursor===null;
+        }
+    }
+    el('More').addEventListener('click',()=>loadActivity(false));
+    el('ActivityExport').addEventListener('click',()=>{
+        const escape = v => '"'+String(v ?? '').replace(/^[\s]*[=+@-]/,m=>"'"+m).replace(/"/g,'""')+'"';
+        const csv=[['Time','Sequence','Event','Wait seconds','Queue depth'],...activity.map(p=>[formatTime(p.timestamp),p.sequence,p.kind,p.waitSeconds,p.queueDepth])].map(r=>r.map(escape).join(',')).join('\r\n');
+        const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+        const a=document.createElement('a'); a.href=url; a.download='jukebox-activity.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
     async function load() {
         if (busy) return;
         busy=true; el('Refresh').disabled=true; el('Reset').disabled=true;
