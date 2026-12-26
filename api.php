@@ -856,6 +856,7 @@ function jukeboxPlay()
             * Tell the touchscreen that the
             * sequence has been queued.
             */
+            jukeboxRecordAcceptedRequest($selected['sequence'], count($queue));
             return json(array(
                 'success' => true,
                 'queued' => true,
@@ -935,6 +936,7 @@ function jukeboxPlay()
         $playbackSucceeded = true;
 
         // Record the jukebox play
+        jukeboxRecordAcceptedRequest($selected['sequence'], 0);
         jukeboxRecordPlay($selected['sequence']);
 
         return json(array(
@@ -1334,6 +1336,30 @@ function jukeboxSaveStats($stats)
  *
  * @return bool
  */
+function jukeboxRecordAcceptedRequest($sequence, $queueLength)
+{
+    try {
+        $stats = jukeboxLoadStats();
+        $now = time();
+        $day = date('Y-m-d', $now);
+        $stats['daily'][$day] ??= ['totalPlays' => 0, 'sequences' => []];
+        $detail = $stats['daily'][$day]['detail'] ?? [];
+        $detail['acceptedRequests'] = ($detail['acceptedRequests'] ?? 0) + 1;
+        $detail['requestedSongs'][$sequence] = ($detail['requestedSongs'][$sequence] ?? 0) + 1;
+        if ($queueLength > 0) {
+            $detail['queuedRequests'] = ($detail['queuedRequests'] ?? 0) + 1;
+            $detail['queueLengthTotal'] = ($detail['queueLengthTotal'] ?? 0) + $queueLength;
+            $detail['queueLengthMax'] = max($detail['queueLengthMax'] ?? 0, $queueLength);
+        }
+        $stats['daily'][$day]['detail'] = $detail;
+        $stats['requestDetailSince'] ??= $now;
+        return jukeboxSaveStats($stats);
+    } catch (Throwable $error) {
+        error_log('FPP Jukebox request statistics: ' . $error->getMessage());
+        return false;
+    }
+}
+
 function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
 {
     if (empty($sequence)) {
@@ -1368,7 +1394,8 @@ function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
      * Uses the configured PHP timezone.
      * Format: YYYY-MM-DD
      */
-    $today = date('Y-m-d');
+    $now = time();
+    $today = date('Y-m-d', $now);
 
     // Create today's statistics if they don't exist.
     if (!isset($stats['daily'][$today])) {
@@ -1394,7 +1421,6 @@ function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
     $stats['daily'][$today]['sequences'][$sequence]++;
 
     // Detailed statistics share the existing atomic write and retry guard.
-    $now = time();
     $hour = date('H', $now);
     $detail = $stats['daily'][$today]['detail'] ?? [];
     $detail['hours'][$hour] = (int)($detail['hours'][$hour] ?? 0) + 1;
@@ -1552,6 +1578,8 @@ function jukeboxGetStatistics()
         'dailyHistory' => $dailyHistory,
         'songPeriods' => $songPeriods,
         'detailSince' => $stats['detailSince'] ?? null,
+        'requestDetailSince' => $stats['requestDetailSince'] ?? null,
+        'dailyTotals' => array_map(static function ($day) { return ['plays' => (int)($day['totalPlays'] ?? 0), 'sequences' => $day['sequences'] ?? []]; }, $daily),
         'dailyDetails' => array_map(static function ($day) { return $day['detail'] ?? []; }, $daily),
         'recentPlays' => array_reverse($stats['recentPlays'] ?? [])
     ));
