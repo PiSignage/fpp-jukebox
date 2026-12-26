@@ -1,5 +1,20 @@
 const API_BASE = '/api/plugin/fpp-jukebox';
-const placeholderArtwork = '/api/file/images/placeholder.jpg';
+let artworkTheme = { cardBackground: '#222222', text: '#ffffff' };
+
+function musicArtwork() {
+    const { cardBackground, text } = artworkTheme;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
+        '<rect width="100" height="100" fill="' + cardBackground + '"/>' +
+        '<g fill="none" stroke="' + text + '" stroke-opacity=".65" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M40 65V30l32-7v35M40 40l32-7"/><ellipse cx="32" cy="65" rx="8" ry="6"/><ellipse cx="64" cy="58" rx="8" ry="6"/></g></svg>';
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+function setSongArtwork(image, source) {
+    image.onerror = function () { handleArtworkError(image); };
+    image.src = source || musicArtwork();
+    image.style.display = 'block';
+}
 
 let sharedStatusRequest = null;
 let playbackRevision = 0;
@@ -73,6 +88,12 @@ let attractSelectionLockedUntil = 0;
 
 let songStatusOptions = { highlightPlaying: true, highlightQueued: true, showQueuePositions: true };
 let songStatusQueue = [];
+let showMostPopular = true;
+let songLayout = 'grid';
+
+function popularBadgeMarkup(isPopular) {
+    return showMostPopular && isPopular === true ? `<span class="jukebox-popular-badge"><span class="jukebox-popular-icon">★</span><span>Most Popular</span></span>` : '';
+}
 
 function updateSongStatusIndicators() {
     const positions = new Map();
@@ -98,7 +119,10 @@ function updateSongStatusIndicators() {
             labels.push('Queued' + (queued.length > 1 ? ' ×' + queued.length : '') +
                 (songStatusOptions.showQueuePositions ? ' · ' + queued.join(', ') : ''));
         }
-        const text = labels.join(' | ');
+        if (songLayout === 'list' && showMostPopular && button.dataset.mostPopular === 'true') {
+            labels.push('★ Most Popular');
+        }
+        const text = labels.join(songLayout === 'list' ? ' - ' : ' | ');
         if (label.textContent !== text) label.textContent = text;
         label.hidden = !text;
     });
@@ -311,6 +335,8 @@ async function loadConfiguration() {
         highlightQueued: data.config.ui.highlightQueued !== false,
         showQueuePositions: data.config.ui.showQueuePositions !== false
     };
+    showMostPopular = data.config.ui.showMostPopular !== false;
+    songLayout = data.config.ui.layout === 'list' ? 'list' : 'grid';
     applyJukeboxTheme(data.config.theme);
     document.getElementById('sequenceGrid')?.classList.toggle(
         'jukebox-list', data.config.ui.layout === 'list'
@@ -420,6 +446,7 @@ function renderSequences(sequences) {
                 'jukebox-sequence';
 
             button.dataset.sequenceId = sequence.id;
+            button.dataset.mostPopular = String(sequence.mostPopular === true);
 
             // Artwork
             if (sequence.artwork) {
@@ -432,24 +459,19 @@ function renderSequences(sequences) {
 
                 artworkImage.onerror = function () {
                     button.style.backgroundImage =
-                        `url("${placeholderArtwork}")`;
+                        `url("${musicArtwork()}")`;
                 };
 
                 artworkImage.src =
                     sequence.artwork;
             } else {
                 button.style.backgroundImage =
-                    `url("${placeholderArtwork}")`;
+                    `url("${musicArtwork()}")`;
             }
 
             // Card content
             button.innerHTML = `
-                ${sequence.mostPopular ? `
-                    <div class="jukebox-popular-badge">
-                        <span class="jukebox-popular-icon">★</span>
-                        <span>Most Popular</span>
-                    </div>
-                ` : ``}
+                ${songLayout === 'grid' ? popularBadgeMarkup(sequence.mostPopular) : ''}
 
                 <div class="jukebox-sequence-overlay">
                     <div class="jukebox-sequence-title">
@@ -1442,28 +1464,7 @@ function showPlayingScreen(sequence) {
         );
 
     if (artwork) {
-        if (sequence.artwork) {
-            const artworkImage = new Image();
-
-            artworkImage.onload = function () {
-                artwork.src = sequence.artwork;
-            };
-
-            artworkImage.onerror = function () {
-                artwork.src = placeholderArtwork;
-            };
-
-            artworkImage.src = sequence.artwork;
-            artwork.style.display = 'block';
-        } else {
-            artwork.src = placeholderArtwork;
-            artwork.style.display = 'block';
-            // artwork.removeAttribute(
-            //     'src'
-            // );
-            // artwork.style.display =
-            //     'none';
-        }
+        setSongArtwork(artwork, sequence.artwork);
     }
 
     clearTimeout(selectionScrollTimer);
@@ -1648,29 +1649,7 @@ function updateSelectionNowPlaying() {
     // Show current sequence.
     title.textContent = currentSequence.title;
 
-    if (currentSequence.artwork) {
-        const artworkImage = new Image();
-
-        artworkImage.onload = function () {
-            artwork.src = currentSequence.artwork;
-        };
-
-        artworkImage.onerror = function () {
-            artwork.src = placeholderArtwork;
-        }
-
-        artworkImage.src = currentSequence.artwork;
-        artwork.style.display = 'block';
-    } else {
-        artwork.src = placeholderArtwork;
-        artwork.style.display = 'block';
-        // artwork.removeAttribute(
-        //     'src'
-        // );
-
-        // artwork.style.display =
-        //     'none';
-    }
+    setSongArtwork(artwork, currentSequence.artwork);
 
     container.style.display = 'flex';
 }
@@ -2690,11 +2669,10 @@ function handleArtworkError(image) {
     }
 
     // Prevent an infinite error loop if
-    // placeholder.jpg is also unavailable.
+    // generated fallback is also unavailable.
     image.onerror = null;
 
-    image.src =
-        '/api/file/images/placeholder.jpg';
+    image.src = musicArtwork();
 }
 
 function renderTemplate(
@@ -3227,6 +3205,11 @@ function applyJukeboxTheme(theme) {
         colours = presets[selectedPreset] || defaultTheme;
     }
 
+    artworkTheme = {
+        cardBackground: /^#[0-9a-fA-F]{6}$/.test(colours.cardBackground) ? colours.cardBackground : defaultTheme.cardBackground,
+        text: /^#[0-9a-fA-F]{6}$/.test(colours.text) ? colours.text : defaultTheme.text
+    };
+
     const cssVariables = {
         background: '--jukebox-background',
         cardBackground: '--jukebox-card-background',
@@ -3252,6 +3235,7 @@ function applyJukeboxTheme(theme) {
 
 // Refresh Most Popular badge without rebuilding song tiles
 async function refreshMostPopularBadge() {
+    if (!showMostPopular) return;
     const container = document.getElementById(
         'sequenceGrid'
     );
@@ -3278,6 +3262,8 @@ async function refreshMostPopularBadge() {
             return;
         }
 
+        if (!showMostPopular) return;
+
         // Find the current most popular sequence
         const mostPopular = data.sequences.find(
             sequence => sequence.mostPopular === true
@@ -3296,7 +3282,10 @@ async function refreshMostPopularBadge() {
 
             const isMostPopular =
                 mostPopular &&
-                button.dataset.sequenceId === mostPopular.id;
+                button.dataset.sequenceId === String(mostPopular.id);
+
+            button.dataset.mostPopular = String(Boolean(isMostPopular));
+            if (songLayout === 'list') return;
 
             // Remove badge if no longer most popular
             if (!isMostPopular) {
@@ -3313,7 +3302,7 @@ async function refreshMostPopularBadge() {
             }
 
             // Add the new badge
-            const newBadge = document.createElement('div');
+            const newBadge = document.createElement('span');
 
             newBadge.className = 'jukebox-popular-badge';
 
@@ -3324,6 +3313,7 @@ async function refreshMostPopularBadge() {
 
             button.prepend(newBadge);
         });
+        if (songLayout === 'list') updateSongStatusIndicators();
 
     } catch (error) {
         console.warn(
@@ -3335,6 +3325,7 @@ async function refreshMostPopularBadge() {
 
 function startPopularBadgeMonitor() {
     clearInterval(popularBadgeTimer);
+    if (!showMostPopular) return;
 
     popularBadgeTimer = setInterval(
         refreshMostPopularBadge,

@@ -125,3 +125,57 @@ test('song indicator settings independently hide playback, queue and positions',
     assert.equal(indicator(browser, 0).hidden, true);
     browser.assertConsumed();
 });
+
+
+test('popular badge markup defaults on and respects the independent setting', async () => {
+    const browser = await createBrowserHarness();
+    assert.match(browser.run('popularBadgeMarkup(true)'), /Most Popular/);
+    assert.equal(browser.run('popularBadgeMarkup(false)'), '');
+    browser.run('showMostPopular = false');
+    assert.equal(browser.run('popularBadgeMarkup(true)'), '');
+    await browser.run('refreshMostPopularBadge()');
+    browser.run('startPopularBadgeMonitor()');
+    browser.assertConsumed();
+});
+
+
+test('list status combines popularity and queue without changing grid labels', async () => {
+    const browser = await indicatorHarness();
+    browser.run('songLayout = "list"; indicatorButtons[0].dataset.mostPopular = "true"; queueEnabled = true; songStatusQueue = [{sequence:"A"}]; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Queued · 1 - ★ Most Popular');
+    browser.run('songStatusOptions.showQueuePositions = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Queued - ★ Most Popular');
+    browser.run('songStatusQueue = []; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, '★ Most Popular');
+    browser.run('showMostPopular = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).hidden, true);
+    browser.assertConsumed();
+});
+
+
+test('missing artwork uses a theme-aware SVG music icon', async () => {
+    const browser = await createBrowserHarness();
+    browser.run("artworkTheme = {cardBackground:'#39264a', text:'#ffffff'}");
+    const uri = browser.run('musicArtwork()');
+    assert.ok(uri.startsWith('data:image/svg+xml,'));
+    const svg = decodeURIComponent(uri.split(',')[1]);
+    assert.match(svg, /fill="#39264a"/);
+    assert.match(svg, /stroke="#ffffff"/);
+    assert.match(svg, /<ellipse/);
+    browser.assertConsumed();
+});
+
+test('song artwork preserves configured images and falls back without an error loop', async () => {
+    const browser = await createBrowserHarness();
+    browser.run("let artworkTest = {style:{}}; setSongArtwork(artworkTest, '/song.jpg')");
+    assert.equal(browser.run('artworkTest.src'), '/song.jpg');
+    browser.run('artworkTest.onerror()');
+    assert.equal(browser.run('artworkTest.src'), browser.run('musicArtwork()'));
+    assert.equal(browser.run('artworkTest.onerror'), null);
+    browser.run('setSongArtwork(artworkTest, null)');
+    assert.equal(browser.run('artworkTest.src'), browser.run('musicArtwork()'));
+    browser.run("setSongArtwork(artworkTest, '/next.jpg')");
+    assert.equal(browser.run('artworkTest.src'), '/next.jpg');
+    assert.equal(browser.run('typeof artworkTest.onerror'), 'function');
+    browser.assertConsumed();
+});

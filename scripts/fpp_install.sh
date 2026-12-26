@@ -91,7 +91,8 @@ cat > "$CONFIG" <<'JSONEOF'
         "layout": "grid",
         "highlightPlaying": true,
         "highlightQueued": true,
-        "showQueuePositions": true
+        "showQueuePositions": true,
+        "showMostPopular": true
     },
     "sequences": []
 }

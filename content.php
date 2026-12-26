@@ -242,6 +242,7 @@ if (
             'highlightPlaying' => isset($_POST['highlightPlaying']),
             'highlightQueued' => isset($_POST['highlightQueued']),
             'showQueuePositions' => isset($_POST['showQueuePositions']),
+            'showMostPopular' => isset($_POST['showMostPopular']),
             "hideClock" => isset($_POST['hideClock']),
             "hideAttractScreen" => isset($_POST['hideAttractScreen']),
         ],
@@ -684,12 +685,88 @@ usort(
         font-weight: 600;
     }
 
+    .theme-preview-card-content {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .theme-preview-status {
+        display: block;
+        font-size: 0.8em;
+        font-weight: 400;
+        margin-top: 4px;
+    }
+
+    .theme-preview-status[hidden],
+    .theme-preview-popular[hidden] {
+        display: none;
+    }
+
+    .theme-preview-artwork,
+    .theme-preview-arrow {
+        display: none;
+    }
+
+    .theme-preview-card {
+        position: relative;
+    }
+
+    .theme-preview-popular {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        padding: 4px 8px;
+        border-radius: 12px;
+        background: var(--preview-accent);
+        color: var(--preview-accent-text);
+        font-size: 0.75em;
+    }
+
+    .theme-preview-list .theme-preview-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .theme-preview-list .theme-preview-card {
+        min-height: 64px;
+        padding: 0 12px 0 0;
+        align-items: center;
+        gap: 12px;
+        overflow: hidden;
+    }
+
+    .theme-preview-list .theme-preview-artwork {
+        display: flex;
+        align-self: stretch;
+        align-items: center;
+        justify-content: center;
+        width: 64px;
+        flex-shrink: 0;
+        background: color-mix(in srgb, var(--preview-text) 15%, var(--preview-card));
+        font-size: 24px;
+    }
+
+    .theme-preview-list .theme-preview-card-content {
+        flex: 1;
+        padding: 8px 0;
+    }
+
+    .theme-preview-list .theme-preview-arrow {
+        display: block;
+        color: var(--preview-accent);
+    }
+
+    .theme-preview-list .theme-preview-popular {
+        display: none;
+    }
+
     .theme-preview-playing {
-        box-shadow: inset 0 0 0 3px var(--preview-playing-border, var(--preview-accent));
+        outline: 3px solid var(--preview-playing-border, var(--preview-accent));
+        outline-offset: -3px;
     }
 
     .theme-preview-queued {
-        box-shadow: inset 0 0 0 3px var(--preview-queued-border, var(--preview-text));
+        outline: 3px dashed var(--preview-queued-border, var(--preview-text));
+        outline-offset: -3px;
     }
 
     .theme-preview-panel {
@@ -1132,7 +1209,8 @@ usort(
                     <?php foreach ([
                         'highlightPlaying' => 'Highlight currently playing song',
                         'highlightQueued' => 'Highlight queued songs',
-                        'showQueuePositions' => 'Show queue positions'
+                        'showQueuePositions' => 'Show queue positions',
+                        'showMostPopular' => 'Show Most Popular badge'
                     ] as $key => $label): ?>
                         <div class="form-check mb-2" style="clear: both; display: flex; align-items: center; gap: 10px; padding-left: 0;">
                             <input class="form-check-input" style="position: static; margin: 0; float: none;" type="checkbox"
@@ -1448,10 +1526,30 @@ usort(
                                 </div>
 
                                 <div class="theme-preview-grid">
-                                    <div class="theme-preview-card theme-preview-playing">Song One<br>Now Playing</div>
-                                    <div class="theme-preview-card theme-preview-queued">Song Two<br>Queued · 1</div>
-                                    <div class="theme-preview-card">Song Three</div>
-                                    <div class="theme-preview-card">Song Four</div>
+                                    <div class="theme-preview-card" data-preview-song="1">
+                                        <span class="theme-preview-artwork" aria-hidden="true">♫</span>
+                                        <div class="theme-preview-card-content">Song One<span class="theme-preview-status" hidden></span></div>
+                                        
+                                        <span class="theme-preview-arrow" aria-hidden="true">▶</span>
+                                    </div>
+                                    <div class="theme-preview-card" data-preview-song="2">
+                                        <span class="theme-preview-artwork" aria-hidden="true">♫</span>
+                                        <div class="theme-preview-card-content">Song Two<span class="theme-preview-status" hidden></span></div>
+                                        <span class="theme-preview-popular" hidden>★ Most Popular</span>
+                                        <span class="theme-preview-arrow" aria-hidden="true">▶</span>
+                                    </div>
+                                    <div class="theme-preview-card" data-preview-song="3">
+                                        <span class="theme-preview-artwork" aria-hidden="true">♫</span>
+                                        <div class="theme-preview-card-content">Song Three<span class="theme-preview-status" hidden></span></div>
+                                        
+                                        <span class="theme-preview-arrow" aria-hidden="true">▶</span>
+                                    </div>
+                                    <div class="theme-preview-card" data-preview-song="4">
+                                        <span class="theme-preview-artwork" aria-hidden="true">♫</span>
+                                        <div class="theme-preview-card-content">Song Four<span class="theme-preview-status" hidden></span></div>
+                                        
+                                        <span class="theme-preview-arrow" aria-hidden="true">▶</span>
+                                    </div>
                                 </div>
 
                                 <div class="theme-preview-panel">
@@ -1466,7 +1564,7 @@ usort(
                             </div>
 
                             <small class="form-text text-muted">
-                                Preview updates automatically. Save settings to apply
+                                Preview follows the selected layout, status options and theme colours. Save settings to apply
                                 the theme to the jukebox.
                             </small>
                         </div>
@@ -2590,6 +2688,37 @@ usort(
 
             return colours;
         }
+
+        const previewLayout = document.getElementById('jukeboxLayout');
+        const previewSettings = ['highlightPlaying', 'highlightQueued', 'showQueuePositions', 'showMostPopular'];
+
+        function updatePreviewLayout() {
+            const list = previewLayout?.value === 'list';
+            themePreview.classList.toggle('theme-preview-list', list);
+            const enabled = key => document.querySelector('[name="' + key + '"]')?.checked !== false;
+            themePreview.querySelectorAll('[data-preview-song]').forEach(card => {
+                const playing = card.dataset.previewSong === '1' && enabled('highlightPlaying');
+                const queued = card.dataset.previewSong === '2' && enabled('highlightQueued');
+                const popular = card.dataset.previewSong === '2' && enabled('showMostPopular');
+                card.classList.toggle('theme-preview-playing', playing);
+                card.classList.toggle('theme-preview-queued', queued);
+                const labels = [];
+                if (playing) labels.push('Now Playing');
+                if (queued) labels.push('Queued' + (enabled('showQueuePositions') ? ' · 1' : ''));
+                if (list && popular) labels.push('★ Most Popular');
+                const status = card.querySelector('.theme-preview-status');
+                status.textContent = labels.join(list ? ' - ' : ' | ');
+                status.hidden = !labels.length;
+                const badge = card.querySelector('.theme-preview-popular');
+                if (badge) badge.hidden = list || !popular;
+            });
+        }
+
+        previewLayout?.addEventListener('change', updatePreviewLayout);
+        previewSettings.forEach(key => {
+            document.querySelector('[name="' + key + '"]')?.addEventListener('change', updatePreviewLayout);
+        });
+        updatePreviewLayout();
 
         function updateThemePreview() {
 

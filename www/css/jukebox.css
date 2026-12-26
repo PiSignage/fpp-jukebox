@@ -1596,6 +1596,11 @@ body:has(#attractScreen.is-open) .jukebox-clock {
 .jukebox-list .jukebox-sequence-title {
     color: var(--jukebox-text);
     overflow-wrap: anywhere;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    display: block;
+    -webkit-line-clamp: unset;
 }
 
 .jukebox-list .jukebox-sequence::after {
@@ -1607,20 +1612,6 @@ body:has(#attractScreen.is-open) .jukebox-clock {
     color: var(--jukebox-accent);
     pointer-events: none;
 }
-
-.jukebox-list .jukebox-popular-badge {
-    position: relative;
-    top: auto;
-    right: auto;
-    margin: 8px 48px 0 calc(var(--list-artwork-size) + 16px);
-    white-space: normal;
-}
-
-.jukebox-list .jukebox-sequence:has(.jukebox-popular-badge) .jukebox-sequence-overlay {
-    min-height: 0;
-    padding-top: 8px;
-}
-
 
 /* Status outlines do not change card dimensions or intercept touches. */
 .jukebox-sequence.song-is-queued {
@@ -1650,4 +1641,14 @@ body:has(#attractScreen.is-open) .jukebox-clock {
 .jukebox-sequence:focus-visible {
     outline: 3px solid var(--jukebox-accent);
     outline-offset: 2px;
+}
+
+.jukebox-list .jukebox-song-status {
+    padding: 0;
+    background: none;
+    border-radius: 0;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    font-weight: 400;
 }
