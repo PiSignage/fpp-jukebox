@@ -105,7 +105,7 @@ function updateSongStatusIndicators() {
                 (songStatusOptions.showQueuePositions ? ' · ' + queued.join(', ') : ''));
         }
         if (songLayout === 'list' && showMostPopular && button.dataset.mostPopular === 'true') {
-            labels.push('Most Popular');
+            labels.push('★ Most Popular');
         }
         const text = labels.join(songLayout === 'list' ? ' - ' : ' | ');
         if (label.textContent !== text) label.textContent = text;
