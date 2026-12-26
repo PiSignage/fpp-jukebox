@@ -104,7 +104,10 @@ function updateSongStatusIndicators() {
             labels.push('Queued' + (queued.length > 1 ? ' ×' + queued.length : '') +
                 (songStatusOptions.showQueuePositions ? ' · ' + queued.join(', ') : ''));
         }
-        const text = labels.join(' | ');
+        if (songLayout === 'list' && showMostPopular && button.dataset.mostPopular === 'true') {
+            labels.push('Most Popular');
+        }
+        const text = labels.join(songLayout === 'list' ? ' - ' : ' | ');
         if (label.textContent !== text) label.textContent = text;
         label.hidden = !text;
     });
@@ -428,6 +431,7 @@ function renderSequences(sequences) {
                 'jukebox-sequence';
 
             button.dataset.sequenceId = sequence.id;
+            button.dataset.mostPopular = String(sequence.mostPopular === true);
 
             // Artwork
             if (sequence.artwork) {
@@ -458,7 +462,6 @@ function renderSequences(sequences) {
                     <div class="jukebox-sequence-title">
                         ${escapeHtml(sequence.title)}
                         <span class="jukebox-song-status" hidden></span>
-                        ${songLayout === 'list' ? popularBadgeMarkup(sequence.mostPopular) : ''}
                     </div>
                 </div>
             `;
@@ -3305,6 +3308,9 @@ async function refreshMostPopularBadge() {
                 mostPopular &&
                 button.dataset.sequenceId === String(mostPopular.id);
 
+            button.dataset.mostPopular = String(Boolean(isMostPopular));
+            if (songLayout === 'list') return;
+
             // Remove badge if no longer most popular
             if (!isMostPopular) {
                 if (badge) {
@@ -3329,12 +3335,9 @@ async function refreshMostPopularBadge() {
                 <span>Most Popular</span>
             `;
 
-            if (songLayout === 'list') {
-                button.querySelector('.jukebox-sequence-title')?.appendChild(newBadge);
-            } else {
-                button.prepend(newBadge);
-            }
+            button.prepend(newBadge);
         });
+        if (songLayout === 'list') updateSongStatusIndicators();
 
     } catch (error) {
         console.warn(
