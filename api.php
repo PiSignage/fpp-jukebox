@@ -842,12 +842,14 @@ function jukeboxPlay()
                 }
             }
 
+            $requestId = bin2hex(random_bytes(16));
             // Add the selected sequence.
             $queue[] = array(
                 'sequence' => $selected['sequence'],
                 'title' => $selected['title'],
                 'artwork' => $selected['artwork'],
                 'queuedAt' => time(),
+                'requestId' => $requestId,
             );
 
             // Save the queue.
@@ -861,7 +863,7 @@ function jukeboxPlay()
             * Tell the touchscreen that the
             * sequence has been queued.
             */
-            jukeboxRecordAcceptedRequest($selected['sequence'], count($queue));
+            jukeboxRecordAcceptedRequest($selected['sequence'], count($queue), $requestId);
             return json(array(
                 'success' => true,
                 'queued' => true,
@@ -941,8 +943,9 @@ function jukeboxPlay()
         $playbackSucceeded = true;
 
         // Record the jukebox play
-        jukeboxRecordAcceptedRequest($selected['sequence'], 0);
-        jukeboxRecordPlay($selected['sequence']);
+        $requestId = bin2hex(random_bytes(16));
+        jukeboxRecordAcceptedRequest($selected['sequence'], 0, $requestId);
+        jukeboxRecordPlay($selected['sequence'], null, null, $requestId);
 
         return json(array(
             'success' => true,
@@ -1227,10 +1230,20 @@ function jukeboxIsWithinSchedule($config, $timestamp = null)
  *
  * @return array
  */
+function jukeboxRecordCancellation($item)
+{
+    if (empty($item['sequence'])) return;
+    try {
+        jukeboxInsertActivity(jukeboxStatsDatabase(), ['timestamp' => time(), 'sequence' => $item['sequence'], 'kind' => 'cancelled', 'requestId' => $item['requestId'] ?? null]);
+    } catch (Throwable $error) {
+        error_log('FPP Jukebox cancellation statistics: ' . $error->getMessage());
+    }
+}
+
 function jukeboxInsertActivity($db, $event)
 {
-    $stmt = $db->prepare('INSERT INTO stats_activity(timestamp,sequence,kind,wait_seconds,queue_depth) VALUES(?,?,?,?,?)');
-    $stmt->execute([$event['timestamp'], $event['sequence'], $event['kind'], $event['waitSeconds'] ?? null, $event['queueDepth'] ?? null]);
+    $stmt = $db->prepare('INSERT INTO stats_activity(timestamp,sequence,kind,wait_seconds,queue_depth,request_id) VALUES(?,?,?,?,?,?)');
+    $stmt->execute([$event['timestamp'], $event['sequence'], $event['kind'], $event['waitSeconds'] ?? null, $event['queueDepth'] ?? null, $event['requestId'] ?? null]);
 }
 
 function jukeboxGetStatisticsActivity()
@@ -1249,11 +1262,20 @@ function jukeboxGetStatisticsActivity()
             $params[] = ($key === 'from' ? $date : $date->modify('+1 day'))->getTimestamp();
         }
         if (isset($_GET['from'], $_GET['to']) && $_GET['from'] !== '' && $_GET['to'] !== '' && $_GET['from'] > $_GET['to']) return jukeboxError('Invalid date range.', 400);
+        foreach (['kind' => 'kind', 'sequence' => 'sequence'] as $key => $column) {
+            $value = $_GET[$key] ?? '';
+            if (!is_string($value)) return jukeboxError('Invalid activity filter.', 400);
+            if ($value !== '') {
+                if ($key === 'kind' && !in_array($value, ['accepted','started','cancelled'], true)) return jukeboxError('Invalid event type.', 400);
+                $where[] = $column . ' = ?';
+                $params[] = $value;
+            }
+        }
         $before = filter_var($_GET['before'] ?? PHP_INT_MAX, FILTER_VALIDATE_INT);
         if ($before === false || $before < 1) return jukeboxError('Invalid cursor.', 400);
         $where[] = 'id < ?';
         $params[] = $before;
-        $stmt = $db->prepare('SELECT id,timestamp,sequence,kind,wait_seconds AS waitSeconds,queue_depth AS queueDepth FROM stats_activity WHERE ' . implode(' AND ', $where) . ' ORDER BY id DESC LIMIT 101');
+        $stmt = $db->prepare('SELECT id,timestamp,sequence,kind,request_id AS requestId,wait_seconds AS waitSeconds,queue_depth AS queueDepth FROM stats_activity WHERE ' . implode(' AND ', $where) . ' ORDER BY id DESC LIMIT 101');
         $stmt->execute($params);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $more = count($rows) > 100;
@@ -1297,7 +1319,7 @@ function jukeboxStatsDatabase()
             }
             jukeboxWriteStatsRows($connection, $legacy);
             $connection->exec('PRAGMA user_version = 1');
-        } elseif ($version !== 1 && $version !== 2) {
+        } elseif ($version !== 1 && $version !== 2 && $version !== 3) {
             throw new RuntimeException('Unsupported statistics schema version');
         }
         if ($version < 2) {
@@ -1306,10 +1328,15 @@ function jukeboxStatsDatabase()
             $metadata = json_decode($connection->query('SELECT payload FROM stats_metadata WHERE id=1')->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
             foreach ($metadata['recentPlays'] ?? [] as $play) {
                 if (isset($play['timestamp'], $play['sequence'])) {
-                    jukeboxInsertActivity($connection, ['timestamp' => $play['timestamp'], 'sequence' => $play['sequence'], 'kind' => 'started', 'waitSeconds' => $play['waitSeconds'] ?? null]);
+                    $connection->prepare('INSERT INTO stats_activity(timestamp,sequence,kind,wait_seconds) VALUES(?,?,?,?)')->execute([$play['timestamp'], $play['sequence'], 'started', $play['waitSeconds'] ?? null]);
                 }
             }
             $connection->exec('PRAGMA user_version = 2');
+        }
+        if ($version < 3) {
+            $connection->exec('ALTER TABLE stats_activity ADD COLUMN request_id TEXT');
+            $connection->exec('CREATE UNIQUE INDEX stats_activity_request_kind ON stats_activity(request_id,kind)');
+            $connection->exec('PRAGMA user_version = 3');
         }
         $connection->exec('COMMIT');
     } catch (Throwable $error) {
@@ -1392,7 +1419,7 @@ function jukeboxSaveStats($stats, $activity = null, $resetActivity = false)
  *
  * @return bool
  */
-function jukeboxRecordAcceptedRequest($sequence, $queueLength)
+function jukeboxRecordAcceptedRequest($sequence, $queueLength, $requestId = null)
 {
     try {
         $stats = jukeboxLoadStats();
@@ -1409,14 +1436,14 @@ function jukeboxRecordAcceptedRequest($sequence, $queueLength)
         }
         $stats['daily'][$day]['detail'] = $detail;
         $stats['requestDetailSince'] ??= $now;
-        return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'accepted', 'queueDepth' => $queueLength]);
+        return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'accepted', 'queueDepth' => $queueLength, 'requestId' => $requestId]);
     } catch (Throwable $error) {
         error_log('FPP Jukebox request statistics: ' . $error->getMessage());
         return false;
     }
 }
 
-function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
+function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null, $requestId = null)
 {
     if (empty($sequence)) {
         return false;
@@ -1502,7 +1529,7 @@ function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
     }
 
     // Save statistics.
-    return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'started', 'waitSeconds' => $wait]);
+    return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'started', 'waitSeconds' => $wait, 'requestId' => $requestId]);
 }
 
 /*
@@ -1772,9 +1799,16 @@ function jukeboxAtomicWriteJson($path, $value)
  */
 function jukeboxClearQueue()
 {
-    return jukeboxSaveQueue(
-        array()
-    );
+    $queue = jukeboxLoadQueue();
+    $advance = jukeboxLoadAdvanceState();
+    if (!jukeboxSaveQueue([])) return false;
+    if (is_array($queue) && is_array($advance)) {
+        foreach ($queue as $item) {
+            if ($advance !== [] && ($item['advanceToken'] ?? null) === $advance['token']) continue;
+            jukeboxRecordCancellation($item);
+        }
+    }
+    return true;
 }
 
 /**
@@ -2063,7 +2097,7 @@ function jukeboxFinishAdvance($state)
             break;
         }
     }
-    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'], $state['queuedAt'] ?? null)) {
+    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'], $state['queuedAt'] ?? null, $state['requestId'] ?? null)) {
         return jukeboxError('Unable to record the started queue item.');
     }
     if (!jukeboxSaveAdvanceState([])) {
@@ -2202,6 +2236,7 @@ function jukeboxProcessAdvanceQueue()
             'backgroundPlaylist' => $config['backgroundSequence'],
             'issuedAt' => time(),
             'queuedAt' => $queue[0]['queuedAt'] ?? null,
+            'requestId' => $queue[0]['requestId'] ?? null,
         ];
         if (!jukeboxSaveAdvanceState($state)) {
             return jukeboxError('Unable to save the pending insertion.');
@@ -2394,7 +2429,7 @@ function jukeboxPlayNextQueued()
 
         // Record the queued song as played
         jukeboxRecordPlay(
-            $next['sequence'], null, $next['queuedAt'] ?? null
+            $next['sequence'], null, $next['queuedAt'] ?? null, $next['requestId'] ?? null
         );
 
         return json(array(
@@ -2509,6 +2544,7 @@ function jukeboxRemoveQueueItem()
             return jukeboxError('This song has already been handed to FPP and cannot be cancelled.', 409);
         }
 
+        $removed = $queue[$index];
         // Remove the item.
         array_splice(
             $queue,
@@ -2527,6 +2563,7 @@ function jukeboxRemoveQueueItem()
             );
         }
 
+        jukeboxRecordCancellation($removed);
         return json(array(
             'success' => true,
             'queueLength' => count($queue)
