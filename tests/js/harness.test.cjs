@@ -151,3 +151,31 @@ test('list status combines popularity and queue without changing grid labels', a
     assert.equal(indicator(browser, 0).hidden, true);
     browser.assertConsumed();
 });
+
+
+test('missing artwork uses a theme-aware SVG music icon', async () => {
+    const browser = await createBrowserHarness();
+    browser.run("artworkTheme = {cardBackground:'#39264a', text:'#ffffff'}");
+    const uri = browser.run('musicArtwork()');
+    assert.ok(uri.startsWith('data:image/svg+xml,'));
+    const svg = decodeURIComponent(uri.split(',')[1]);
+    assert.match(svg, /fill="#39264a"/);
+    assert.match(svg, /stroke="#ffffff"/);
+    assert.match(svg, /<ellipse/);
+    browser.assertConsumed();
+});
+
+test('song artwork preserves configured images and falls back without an error loop', async () => {
+    const browser = await createBrowserHarness();
+    browser.run("let artworkTest = {style:{}}; setSongArtwork(artworkTest, '/song.jpg')");
+    assert.equal(browser.run('artworkTest.src'), '/song.jpg');
+    browser.run('artworkTest.onerror()');
+    assert.equal(browser.run('artworkTest.src'), browser.run('musicArtwork()'));
+    assert.equal(browser.run('artworkTest.onerror'), null);
+    browser.run('setSongArtwork(artworkTest, null)');
+    assert.equal(browser.run('artworkTest.src'), browser.run('musicArtwork()'));
+    browser.run("setSongArtwork(artworkTest, '/next.jpg')");
+    assert.equal(browser.run('artworkTest.src'), '/next.jpg');
+    assert.equal(browser.run('typeof artworkTest.onerror'), 'function');
+    browser.assertConsumed();
+});
