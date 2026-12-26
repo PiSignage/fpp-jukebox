@@ -20,7 +20,7 @@
         <div class="col-md-6"><div class="card p-3"><h4>Starts by hour</h4><canvas id="jrHourly"></canvas></div></div>
     </div>
     <div class="card p-3 mb-3"><h4>Popular songs</h4><div class="table-responsive"><table class="table"><thead><tr><th>Sequence</th><th>Starts</th><th>Share</th></tr></thead><tbody id="jrSongs"></tbody></table></div></div>
-    <div class="card p-3"><h4>Recorded activity</h4><div class="table-responsive"><table class="table"><thead><tr><th>Time</th><th>Sequence</th><th>Event</th><th>Queue wait</th><th>Queue depth</th></tr></thead><tbody id="jrRecent"></tbody></table></div><p id="jrActivityMessage" role="status"></p><div class="d-flex gap-2"><button class="btn btn-secondary" id="jrMore" disabled>Load more</button><button class="btn btn-secondary" id="jrActivityExport" disabled>Export loaded activity CSV</button></div></div>
+    <div class="card p-3"><h4>Recorded activity</h4><div class="d-flex flex-wrap gap-2 mb-3"><label>Event <select id="jrKind" class="form-select"><option value="">All events</option><option value="accepted">Accepted</option><option value="started">Started</option><option value="cancelled">Cancelled</option></select></label><label>Sequence (exact filename) <input id="jrSequence" class="form-control"></label></div><p id="jrOutcome"></p><div class="table-responsive"><table class="table"><thead><tr><th>Time</th><th>Sequence</th><th>Event</th><th>Queue wait</th><th>Queue depth</th><th>Request ID</th></tr></thead><tbody id="jrRecent"></tbody></table></div><p id="jrActivityMessage" role="status"></p><div class="d-flex gap-2"><button class="btn btn-secondary" id="jrMore" disabled>Load more</button><button class="btn btn-secondary" id="jrActivityExport" disabled>Export all matching activity CSV</button></div></div>
 </div>
 <script src="/plugin.php?plugin=fpp-jukebox&file=js/vendor/chart.umd.min.js&nopage=1"></script>
 <script>
@@ -105,7 +105,7 @@
         el('More').disabled=true; el('ActivityExport').disabled=true;
         el('ActivityMessage').textContent='Loading activity…';
         const [from,to]=bounds();
-        const params=new URLSearchParams({from,to});
+        const params=new URLSearchParams({from,to,kind:el('Kind').value,sequence:el('Sequence').value.trim()});
         if (cursor !== null) params.set('before',cursor);
         try {
             const response=await fetch(base+'/activity?'+params,{cache:'no-store'});
@@ -113,10 +113,11 @@
             if (!response.ok || !result.success) throw Error('Activity unavailable');
             if (generation!==activityGeneration) return;
             activity.push(...result.activity);
-            result.activity.forEach(p=>row(el('Recent'),[formatTime(p.timestamp),p.sequence,p.kind,p.waitSeconds ?? '—',p.queueDepth ?? '—']));
+            result.activity.forEach(p=>row(el('Recent'),[formatTime(p.timestamp),p.sequence,p.kind,p.waitSeconds ?? '—',p.queueDepth ?? '—',p.requestId ?? '—']));
             cursor=result.nextBefore;
             el('More').disabled=cursor===null;
             el('ActivityExport').disabled=!activity.length;
+            el('Outcome').textContent=Object.entries(result.eventCounts || {}).map(([k,n])=>k+': '+n).join(' · ');
             el('ActivityMessage').textContent=activity.length+' records loaded'+(cursor===null?'':' — more available')+'. Older history may be incomplete.';
         } catch(e) {
             if (generation!==activityGeneration) return;
@@ -125,11 +126,28 @@
         }
     }
     el('More').addEventListener('click',()=>loadActivity(false));
-    el('ActivityExport').addEventListener('click',()=>{
+    ['Kind','Sequence'].forEach(id=>el(id).addEventListener('change',()=>{if(data && !(el('Period').value==='custom' && (!el('From').value || !el('To').value || el('From').value>el('To').value))) loadActivity(true);}));
+    el('ActivityExport').addEventListener('click',async()=>{
+        const generation=activityGeneration;
+        el('ActivityExport').disabled=true;
+        const [from,to]=bounds();
+        const params=new URLSearchParams({from,to,kind:el('Kind').value,sequence:el('Sequence').value.trim()});
+        const exported=[];
+        try {
+            do {
+                const response=await fetch(base+'/activity?'+params,{cache:'no-store'});
+                const result=await response.json();
+                if (!response.ok || !result.success) throw Error('Export failed');
+                if(generation!==activityGeneration) return;
+                exported.push(...result.activity);
+                if(result.nextBefore===null) break;
+                params.set('before',result.nextBefore);
+            } while(true);
         const escape = v => '"'+String(v ?? '').replace(/^[\s]*[=+@-]/,m=>"'"+m).replace(/"/g,'""')+'"';
-        const csv=[['Time','Sequence','Event','Wait seconds','Queue depth'],...activity.map(p=>[formatTime(p.timestamp),p.sequence,p.kind,p.waitSeconds,p.queueDepth])].map(r=>r.map(escape).join(',')).join('\r\n');
+        const csv=[['Time','Sequence','Event','Wait seconds','Queue depth','Request ID'],...exported.map(p=>[formatTime(p.timestamp),p.sequence,p.kind,p.waitSeconds,p.queueDepth,p.requestId])].map(r=>r.map(escape).join(',')).join('\r\n');
         const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
         const a=document.createElement('a'); a.href=url; a.download='jukebox-activity.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+        } catch(e) { if(generation===activityGeneration) el('ActivityMessage').textContent=e.message; } finally { if(generation===activityGeneration) el('ActivityExport').disabled=!activity.length; }
     });
     async function load() {
         if (busy) return;
