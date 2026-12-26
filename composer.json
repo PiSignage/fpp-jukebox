@@ -11,6 +11,7 @@
         "test": "phpunit"
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+"process-timeout": 900
     }
 }
