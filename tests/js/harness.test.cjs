@@ -137,3 +137,17 @@ test('popular badge markup defaults on and respects the independent setting', as
     browser.run('startPopularBadgeMonitor()');
     browser.assertConsumed();
 });
+
+
+test('list status combines popularity and queue without changing grid labels', async () => {
+    const browser = await indicatorHarness();
+    browser.run('songLayout = "list"; indicatorButtons[0].dataset.mostPopular = "true"; queueEnabled = true; songStatusQueue = [{sequence:"A"}]; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Queued · 1 - Most Popular');
+    browser.run('songStatusOptions.showQueuePositions = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Queued - Most Popular');
+    browser.run('songStatusQueue = []; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).text, 'Most Popular');
+    browser.run('showMostPopular = false; updateSongStatusIndicators()');
+    assert.equal(indicator(browser, 0).hidden, true);
+    browser.assertConsumed();
+});
