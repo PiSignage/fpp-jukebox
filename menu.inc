@@ -17,6 +17,13 @@ $menuEntries = array(
     ),
 
     array(
+        'text' => 'Jukebox Statistics',
+        'type' => 'status',
+        'page' => 'statistics.php',
+        'wrap' => 1
+    ),
+
+    array(
         'text' => 'Jukebox Help',
         'type' => 'help',
         'page' => 'about.php',
