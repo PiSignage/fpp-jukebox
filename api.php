@@ -1271,6 +1271,10 @@ function jukeboxGetStatisticsActivity()
                 $params[] = $value;
             }
         }
+        $countSql = 'SELECT kind,COUNT(*) FROM stats_activity' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' GROUP BY kind';
+        $countStmt = $db->prepare($countSql);
+        $countStmt->execute($params);
+        $eventCounts = $countStmt->fetchAll(PDO::FETCH_KEY_PAIR);
         $before = filter_var($_GET['before'] ?? PHP_INT_MAX, FILTER_VALIDATE_INT);
         if ($before === false || $before < 1) return jukeboxError('Invalid cursor.', 400);
         $where[] = 'id < ?';
@@ -1280,7 +1284,7 @@ function jukeboxGetStatisticsActivity()
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $more = count($rows) > 100;
         if ($more) array_pop($rows);
-        return json(['success' => true, 'activity' => $rows, 'nextBefore' => $more ? (int)end($rows)['id'] : null]);
+        return json(['success' => true, 'activity' => $rows, 'eventCounts' => $eventCounts, 'nextBefore' => $more ? (int)end($rows)['id'] : null]);
     } catch (Throwable $error) {
         error_log('FPP Jukebox activity: ' . $error->getMessage());
         return jukeboxError('Statistics storage unavailable.', 503);
