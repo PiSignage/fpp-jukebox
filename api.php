@@ -837,6 +837,7 @@ function jukeboxPlay()
                 'sequence' => $selected['sequence'],
                 'title' => $selected['title'],
                 'artwork' => $selected['artwork'],
+                'queuedAt' => time(),
             );
 
             // Save the queue.
@@ -1288,7 +1289,7 @@ function jukeboxSaveStats($stats)
  *
  * @return bool
  */
-function jukeboxRecordPlay($sequence, $advanceToken = null)
+function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null)
 {
     if (empty($sequence)) {
         return false;
@@ -1341,6 +1342,27 @@ function jukeboxRecordPlay($sequence, $advanceToken = null)
 
     // Increment today's sequence count.
     $stats['daily'][$today]['sequences'][$sequence]++;
+
+    // Detailed statistics share the existing atomic write and retry guard.
+    $now = time();
+    $hour = date('H', $now);
+    $detail = $stats['daily'][$today]['detail'] ?? [];
+    $detail['hours'][$hour] = (int)($detail['hours'][$hour] ?? 0) + 1;
+    $wait = null;
+    if (is_int($queuedAt) && $queuedAt > 0 && $queuedAt <= $now) {
+        $wait = $now - $queuedAt;
+        $detail['waitCount'] = (int)($detail['waitCount'] ?? 0) + 1;
+        $detail['waitTotalSeconds'] = (int)($detail['waitTotalSeconds'] ?? 0) + $wait;
+        $detail['waitMaxSeconds'] = max((int)($detail['waitMaxSeconds'] ?? 0), $wait);
+    }
+    $stats['daily'][$today]['detail'] = $detail;
+    $stats['detailSince'] = $stats['detailSince'] ?? $now;
+    $recent = $stats['recentPlays'] ?? [];
+    if (!is_array($recent)) {
+        $recent = [];
+    }
+    $recent[] = ['timestamp' => $now, 'sequence' => $sequence, 'waitSeconds' => $wait];
+    $stats['recentPlays'] = array_slice($recent, -200);
 
     // Keep the token in the same atomic write as its play count.
     if ($advanceToken !== null) {
@@ -1473,7 +1495,10 @@ function jukeboxGetStatistics()
         'last7Days' => $last7Days,
         'last30Days' => $last30Days,
         'dailyHistory' => $dailyHistory,
-        'songPeriods' => $songPeriods
+        'songPeriods' => $songPeriods,
+        'detailSince' => $stats['detailSince'] ?? null,
+        'dailyDetails' => array_map(static function ($day) { return $day['detail'] ?? []; }, $daily),
+        'recentPlays' => array_reverse($stats['recentPlays'] ?? [])
     ));
 }
 
@@ -1893,7 +1918,7 @@ function jukeboxFinishAdvance($state)
             break;
         }
     }
-    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'])) {
+    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'], $state['queuedAt'] ?? null)) {
         return jukeboxError('Unable to record the started queue item.');
     }
     if (!jukeboxSaveAdvanceState([])) {
@@ -2031,6 +2056,7 @@ function jukeboxProcessAdvanceQueue()
             'contentType' => $plan['contentType'],
             'backgroundPlaylist' => $config['backgroundSequence'],
             'issuedAt' => time(),
+            'queuedAt' => $queue[0]['queuedAt'] ?? null,
         ];
         if (!jukeboxSaveAdvanceState($state)) {
             return jukeboxError('Unable to save the pending insertion.');
@@ -2223,7 +2249,7 @@ function jukeboxPlayNextQueued()
 
         // Record the queued song as played
         jukeboxRecordPlay(
-            $next['sequence']
+            $next['sequence'], null, $next['queuedAt'] ?? null
         );
 
         return json(array(
