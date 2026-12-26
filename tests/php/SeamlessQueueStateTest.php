@@ -98,6 +98,26 @@ final class SeamlessQueueStateTest extends TestCase
         self::assertSame(['Song B', 'Song C'], array_column($this->queueEntries(), 'sequence'));
     }
 
+    public function testLinkedRequestSurvivesHandoffAndCancellation(): void
+    {
+        $this->sandbox->queue([
+            array_merge($this->queueItem('Song B'), ['requestId' => 'request-b']),
+            array_merge($this->queueItem('Song C'), ['requestId' => 'request-c']),
+        ]);
+        $this->submitPending();
+        $this->sandbox->scriptFpp([$this->playingStep('Song B', 20)]);
+        $this->assertTick('started');
+        $removed = $this->sandbox->request('queue/remove', 'POST', ['index' => 0, 'expectedSequence' => 'Song C']);
+        self::assertSame(200, $removed['status']);
+        $activity = $this->sandbox->request('statistics/activity')['body'];
+        self::assertSame(['cancelled', 'started'], array_column($activity['activity'], 'kind'));
+        self::assertSame(['request-c', 'request-b'], array_column($activity['activity'], 'requestId'));
+        $filtered = $this->sandbox->request('statistics/activity?kind=cancelled&sequence=Song%20C');
+        self::assertSame(200, $filtered['status']);
+        self::assertCount(1, $filtered['body']['activity']);
+        self::assertSame(1, (int)$filtered['body']['eventCounts']['cancelled']);
+    }
+
     public function testTwoWorkersReserveOnlyOneItemAndCountOnlyConfirmedPlayback(): void
     {
         $steps = [$this->playingStep(), $this->insertStep()];
