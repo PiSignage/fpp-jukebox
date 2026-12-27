@@ -5,9 +5,9 @@ base=/home/fpp/media/plugins/fpp-jukebox/online
 test "$(id -u)" = 0
 if test -e /home/fpp/.fpp-jukebox-online/manager.json; then
     echo "Existing provisioning retained. Use the existing manager or migrate explicitly."
+    echo "To resume an interrupted installation, run install-manager.sh after verifying dependencies."
     exit 1
 fi
-runuser -u fpp -- python3 -m venv "$base/.venv"
-runuser -u fpp -- "$base/.venv/bin/python" -m pip install -r "$base/requirements.txt"
+bash "$base/prepare-dependencies.sh"
 runuser -u fpp -- "$base/.venv/bin/python" "$base/manager.py" provision-production
 bash "$base/install-manager.sh"

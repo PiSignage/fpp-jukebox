@@ -39,6 +39,7 @@ class Manager:
         self.enabled=False
         self.retry_at=0
         self.failures=0
+        self.auth_failed=False
         try: self.enabled=c.load("enabled.json").get("enabled") is True
         except FileNotFoundError: pass
     def stop(self):
@@ -52,6 +53,7 @@ class Manager:
     def set_enabled(self,value):
         c.save("enabled.json",{"enabled":value})
         self.enabled=value
+        self.auth_failed=False
     def start(self):
         if self.enabled and time.monotonic()>=self.retry_at and self.child is None and (c.STATE/"credentials.json").is_file():
             self.started_at=time.monotonic()
@@ -91,6 +93,8 @@ class Manager:
         elif action=="restart":
             if not self.enabled: return {"ok":False,"message":"Enable first."}
             self.stop()
+            self.retry_at=0
+            self.failures=0
             self.start()
         elif action=="sync":
             if not self.child or self.child.poll() is not None:
@@ -111,6 +115,7 @@ class Manager:
             self.child=None
             if code==3:
                 self.set_enabled(False)
+                self.auth_failed=True
             else:
                 if time.monotonic()-self.started_at>=60: self.failures=0
                 self.failures+=1
@@ -118,7 +123,7 @@ class Manager:
                 self.retry_at=time.monotonic()+delay
                 c.publish_status({"state":"recovering","websocket":"disconnected","error":"Controller exited; retry scheduled"})
         if not self.enabled:
-            c.publish_status({"state":"disabled","websocket":"disconnected"})
+            c.publish_status({"state":"authentication_failed" if self.auth_failed else ("disabled" if (c.STATE/"credentials.json").is_file() else "unpaired"),"websocket":"disconnected"})
         self.start()
     def run(self):
         listener=socket.socket(fileno=3)

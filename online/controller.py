@@ -77,6 +77,12 @@ def save(name, data):
         os.fsync(stream.fileno())
     os.replace(tmp, STATE / name)
 
+def safe_error(exc):
+    # Never log response bodies, URLs, headers or credentials.
+    if isinstance(exc, urllib.error.HTTPError):
+        return "HTTP " + str(exc.code)
+    return type(exc).__name__
+
 def publish_status(status):
     safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors","sync_done","sync_total","sync_phase") if k in status}
     safe["updated_at"] = int(time.time())
@@ -228,7 +234,7 @@ def sync_artwork(cloud, songs, hashes, progress=lambda done,total: None):
         except (OSError,ValueError) as exc:
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 401: raise
             errors += 1
-            print("Artwork sync failed:",type(exc).__name__,flush=True)
+            print("Artwork sync failed:",safe_error(exc),flush=True)
     progress(len(songs),len(songs))
     return errors
 
@@ -265,7 +271,7 @@ async def remote_worker(cloud,wake,status):
             await asyncio.to_thread(cycle,cloud,STATE/"requests.sqlite3",
                                     lambda sequence: request(LOCAL+"/play","POST",{"sequence":sequence}))
         except Exception as exc:
-            print("Remote request cycle:",type(exc).__name__,flush=True)
+            print("Remote request cycle:",safe_error(exc),flush=True)
         try:
             await asyncio.wait_for(wake.wait(),timeout=10 if status.get("websocket")=="subscribed" else 2)
         except asyncio.TimeoutError:
@@ -342,7 +348,7 @@ async def run():
                     status["state"]="authentication_failed"
                     break
             except Exception as exc:
-                status.update(state="error",error=type(exc).__name__)
+                status.update(state="error",error=safe_error(exc))
             publish_status(status)
             try:
                 await asyncio.wait_for(force.wait(),timeout=1)
@@ -381,5 +387,5 @@ if __name__=="__main__":
     try: main()
     except KeyboardInterrupt: pass
     except Exception as exc:
-        print("Controller failed:",type(exc).__name__)
+        print("Controller failed:",safe_error(exc))
         raise SystemExit(1)

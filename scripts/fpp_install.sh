@@ -125,7 +125,16 @@ else
     log "=== Jukebox Place holder image found ==="
 fi
 
-# Only refresh an explicitly installed online integration. No network installs.
+# Prepare dependencies without enabling online access or changing credentials.
+# Fresh installations remain local-only until explicitly provisioned.
+if [[ ! -x "${PLUGIN_PATH}/online/.venv/bin/python" ]]; then
+    log "Preparing optional online dependencies..."
+    if ! bash "${PLUGIN_PATH}/online/prepare-dependencies.sh"; then
+        log "Online dependency preparation failed; local jukebox remains installed."
+    fi
+fi
+
+# Only refresh an explicitly installed online integration.
 if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service ]]; then
     log "Refreshing existing online manager..."
     if ! bash "${PLUGIN_PATH}/online/refresh-manager.sh"; then
