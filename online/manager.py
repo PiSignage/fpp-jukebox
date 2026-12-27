@@ -16,6 +16,14 @@ import controller as c
 def authorize(key, settings):
     return isinstance(key,str) and len(key)<=256 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(),settings.get("key_hash",""))
 
+PRODUCTION_ORIGIN = "https://jukebox-online.fpp-zettle.co.uk"
+
+def provision_production():
+    key=getpass.getpass("New administration key (at least 20 characters): ")
+    if not 20<=len(key)<=256: raise ValueError("Invalid key length")
+    if (c.STATE/"manager.json").exists(): raise ValueError("Existing provisioning retained; migrate explicitly")
+    c.save("manager.json",{"origin":PRODUCTION_ORIGIN,"development":False,"key_hash":hashlib.sha256(key.encode()).hexdigest(),"production_setup":True})
+
 def provision(development=False):
     if development: print("WARNING: HTTP/WS exposes test credentials on the network.")
     origin=c.url(input("Trusted website origin: ").strip(), development)
@@ -62,6 +70,11 @@ class Manager:
             origin=c.url(self.settings["origin"], development)
             result=c.request(origin+"/api/v1/controller/pair","POST",{"code":code})
             c.save("credentials.json",{"url":origin,"development":development,"token":result["token"],"controller_id":result["controller_id"]})
+            if self.settings.get("production_setup") is True and origin==PRODUCTION_ORIGIN and not development:
+                self.retry_at=0
+                self.failures=0
+                self.set_enabled(True)
+                self.start()
         elif action=="enable":
             if not (c.STATE/"credentials.json").is_file(): return {"ok":False,"message":"Pair first."}
             self.retry_at=0
@@ -127,4 +140,5 @@ class Manager:
 if __name__=="__main__":
     if sys.argv[1:]==["provision"]: provision()
     elif sys.argv[1:]==["provision","--development"]: provision(True)
+    elif sys.argv[1:]==["provision-production"]: provision_production()
     else: Manager().run()

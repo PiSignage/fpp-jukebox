@@ -23,7 +23,7 @@ $escape = static function ($value) { return htmlspecialchars((string)$value, ENT
 <div id="online-sync-progress"><progress max="<?= max(1,(int)($online['sync_total'] ?? 0)) ?>" value="<?= (int)($online['sync_done'] ?? 0) ?>"></progress> <span><?= $escape(($online['sync_phase'] ?? 'Idle') . ' — ' . ($online['sync_done'] ?? 0) . ' / ' . ($online['sync_total'] ?? 0)) ?></span></div>
 <h3>Pairing and service management</h3>
 <p><strong>Security:</strong> HTTP/WS development mode is available only through explicit SSH provisioning for private IPv4 test servers. Never use production credentials in this mode.</p>
-<p>The trusted website origin and administration key must first be provisioned over SSH. The key is required for every action; it is never stored by this page.</p>
+<p>Production website: <a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">Jukebox Online</a>. Production setup fixes the trusted website address and automatically enables synchronisation after pairing. Existing development setups retain their configured address. The administration key remains required for every action.</p>
 <?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
 <form method="post" autocomplete="off">
 <label>Administration key <input type="password" name="online_key" required minlength="20" maxlength="256" autocomplete="off"></label>
