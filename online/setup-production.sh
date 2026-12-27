@@ -16,6 +16,9 @@ directory.mkdir(mode=0o755, exist_ok=True)
 st=directory.lstat()
 if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
     raise RuntimeError("Unsafe service credential directory")
+# FPP installation hooks may run with umask 077; mkdir mode is masked.
+# Allow traversal only; the credential itself remains restricted to 0640.
+directory.chmod(0o755)
 path=directory/"admin.key"
 if path.exists() or path.is_symlink():
     st=path.lstat()
