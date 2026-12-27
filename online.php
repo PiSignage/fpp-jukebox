@@ -3,48 +3,80 @@ require_once __DIR__ . '/online/status_view.php';
 require_once __DIR__ . '/online/admin_client.php';
 $result = null;
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['online_action'])) {
-    $result = jukeboxOnlineAdminRequest($_POST['online_action'], $_POST['online_key'] ?? '', $_POST['online_code'] ?? '');
+    $result = jukeboxOnlineAdminRequest($_POST['online_action'], $_POST['online_key'] ?? '', trim(is_string($_POST['online_code'] ?? null) ? $_POST['online_code'] : ''));
 }
 $online = jukeboxOnlineStatusView();
 $escape = static function ($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); };
+$state = $online['state'] ?? 'inactive';
+$connected = $state === 'synced' && ($online['websocket'] ?? '') === 'subscribed';
+$label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Disabled','inactive'=>'Not connected','connecting'=>'Connecting','recovering'=>'Reconnecting','error'=>'Connection error','authentication_failed'=>'Pairing required'][$state] ?? 'Not connected');
 ?>
-<h2>Jukebox Online</h2>
-<p>Optional online controller. Local playback continues independently.</p>
-<p>Online song selection follows local availability and scheduling.</p>
-<table id="online-status-table" class="table table-striped">
-<tr><th>Controller state</th><td><?= $escape($online['state'] ?? 'unknown') ?></td></tr>
+<style>
+.jbo-wrap{max-width:760px;margin:20px auto;color:inherit}
+.jbo-card{border:1px solid #a0a0a066;border-radius:12px;padding:22px;margin-bottom:16px}
+.jbo-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.jbo-head h2{margin:0;font-size:24px}
+.jbo-pill{border:1px solid #a0a0a088;border-radius:20px;padding:5px 12px;font-size:13px}
+.jbo-connected{color:#16803c;border-color:#16803c}
+.jbo-field{display:block;margin:16px 0}
+.jbo-field input{display:block;width:100%;box-sizing:border-box;padding:11px;margin-top:6px;border:1px solid #999;border-radius:6px;background:transparent;color:inherit}
+.jbo-primary{display:block;width:100%;background:#2563eb;color:white;border:0;border-radius:7px;padding:12px;font-weight:600;cursor:pointer}
+.jbo-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.jbo-actions button{padding:8px 14px;border:1px solid #999;border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.jbo-muted{font-size:13px;opacity:.85}
+.jbo-rule{border:0;border-top:1px solid #9995;margin:18px 0}
+.jbo-table{width:100%;border-collapse:collapse}
+.jbo-table th,.jbo-table td{text-align:left;padding:9px;border-bottom:1px solid #9994}
+.jbo-card progress{width:100%}
+</style>
+<div class="jbo-wrap">
+<section class="jbo-card">
+<div class="jbo-head"><h2>Jukebox Online</h2><span id="jbo-status"><span class="jbo-pill <?= $connected ? 'jbo-connected' : '' ?>"><?= $escape($label) ?></span></span></div>
+<p>Connect your Jukebox to Jukebox Online and allow visitors to select songs using their phones.</p>
+<hr class="jbo-rule">
+<p class="jbo-muted">Website</p>
+<p><a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">jukebox-online.fpp-zettle.co.uk</a></p>
+<?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
+<form method="post" autocomplete="off">
+<label class="jbo-field">Pairing code<input type="text" name="online_code" maxlength="16" placeholder="Enter your 16-character pairing code" autocomplete="off" spellcheck="false"></label>
+<label class="jbo-field">Administration key<input type="password" name="online_key" required minlength="20" maxlength="256" autocomplete="off"></label>
+<button class="jbo-primary" name="online_action" value="pair-production" onclick="return confirm('Connect to the production website? A successful pairing replaces the existing local pairing.')">Connect to Jukebox Online</button>
+<p class="jbo-muted">Don't have a pairing code? Create a show on the Jukebox Online website.</p>
+<hr class="jbo-rule">
+<p>Your local jukebox will continue working without an internet connection.</p>
+<details><summary>Connection management</summary>
+<div class="jbo-actions">
+<button name="online_action" value="enable">Enable</button>
+<button name="online_action" value="disable">Disable</button>
+<button name="online_action" value="restart">Restart</button>
+<button name="online_action" value="sync">Sync Now</button>
+<button name="online_action" value="forget" onclick="return confirm('Revoke this controller on the website first. Remove local credentials?')">Forget pairing</button>
+</div>
+<button name="online_action" value="pair">Pair with configured website</button>
+<p class="jbo-muted">For existing development installations only: pairing with the configured website retains its existing origin. Never use production credentials over HTTP/WS. Use a trusted HTTPS administration connection.</p>
+</details>
+</form>
+</section>
+<section class="jbo-card">
+<h3>Connection status</h3>
+<table id="online-status-table" class="jbo-table">
+<tr><th>Controller state</th><td><?= $escape($state) ?></td></tr>
 <tr><th>WebSocket</th><td><?= $escape($online['websocket'] ?? 'unknown') ?></td></tr>
 <tr><th>Last successful sync</th><td><?= $escape(isset($online['last_sync']) ? date('Y-m-d H:i:s', $online['last_sync']) : 'Not available') ?></td></tr>
 <tr><th>Songs synchronised</th><td><?= $escape($online['song_count'] ?? 'Not available') ?></td></tr>
 <tr><th>Artwork errors</th><td><?= $escape($online['artwork_errors'] ?? 'Not available') ?></td></tr>
 <tr><th>Last error</th><td><?= $escape($online['error'] ?? 'None reported') ?></td></tr>
 </table>
-<p><button type="button" onclick="location.reload()">Refresh status</button></p>
-<div id="online-sync-progress"><progress max="<?= max(1,(int)($online['sync_total'] ?? 0)) ?>" value="<?= (int)($online['sync_done'] ?? 0) ?>"></progress> <span><?= $escape(($online['sync_phase'] ?? 'Idle') . ' — ' . ($online['sync_done'] ?? 0) . ' / ' . ($online['sync_total'] ?? 0)) ?></span></div>
-<h3>Pairing and service management</h3>
-<p><strong>Security:</strong> HTTP/WS development mode is available only through explicit SSH provisioning for private IPv4 test servers. Never use production credentials in this mode.</p>
-<p>Production website: <a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">Jukebox Online</a>. Production setup fixes the trusted website address and automatically enables synchronisation after pairing. Existing development setups retain their configured address. The administration key remains required for every action.</p>
-<?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
-<form method="post" autocomplete="off">
-<label>Administration key <input type="password" name="online_key" required minlength="20" maxlength="256" autocomplete="off"></label>
-<label>Pairing code <input type="text" name="online_code" maxlength="16" autocomplete="off"></label>
-<p>
-<button name="online_action" value="pair">Pair controller</button>
-<button name="online_action" value="enable">Enable</button>
-<button name="online_action" value="disable">Disable</button>
-<button name="online_action" value="restart">Restart</button>
-<button name="online_action" value="sync">Sync Now</button>
-<button name="online_action" value="forget" onclick="return confirm('Revoke this controller on the website first. Remove local credentials?')">Forget pairing</button>
-</p>
-</form>
-<p>Use this page only over a trusted HTTPS administration connection. Forgetting pairing removes local credentials; revoke the controller on the website separately.</p>
-
+<div id="online-sync-progress"><progress max="<?= max(1,(int)($online['sync_total'] ?? 0)) ?>" value="<?= (int)($online['sync_done'] ?? 0) ?>"></progress><span><?= $escape(($online['sync_phase'] ?? 'Idle') . ' — ' . ($online['sync_done'] ?? 0) . ' / ' . ($online['sync_total'] ?? 0)) ?></span></div>
+<div class="jbo-actions"><button type="button" onclick="location.reload()">Refresh status</button></div>
+</section>
+</div>
 <script>
 (async function refreshOnlineStatus(){
  try {
   const response=await fetch(location.href,{cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(response.ok){const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-   for(const id of ['online-status-table','online-sync-progress']){const next=doc.getElementById(id),current=document.getElementById(id);if(next&&current)current.replaceChildren(...Array.from(next.childNodes));}}
+   for(const id of ['jbo-status','online-status-table','online-sync-progress']){const next=doc.getElementById(id),current=document.getElementById(id);if(next&&current)current.replaceChildren(...Array.from(next.childNodes));}}
  }catch(e){}finally{setTimeout(refreshOnlineStatus,2000);}
 })();
 </script>

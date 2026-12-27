@@ -60,16 +60,20 @@ class Manager:
         if not isinstance(data,dict) or not authorize(data.get("key"),self.settings):
             return {"ok":False,"message":"Administration authentication failed."}
         action=data.get("action")
-        if action=="pair":
+        if action in ("pair","pair-production"):
             code=data.get("code","")
             if not isinstance(code,str) or not re.fullmatch("[a-fA-F0-9]{16}",code):
                 return {"ok":False,"message":"Invalid pairing code."}
+            production=action=="pair-production"
+            development=not production and self.settings.get("development") is True
+            origin=c.url(PRODUCTION_ORIGIN if production else self.settings["origin"], development)
+            result=c.request(origin+"/api/v1/controller/pair","POST",{"code":code})
             self.set_enabled(False)
             self.stop()
-            development=self.settings.get("development") is True
-            origin=c.url(self.settings["origin"], development)
-            result=c.request(origin+"/api/v1/controller/pair","POST",{"code":code})
             c.save("credentials.json",{"url":origin,"development":development,"token":result["token"],"controller_id":result["controller_id"]})
+            if production:
+                self.settings=dict(self.settings,origin=PRODUCTION_ORIGIN,development=False,production_setup=True)
+                c.save("manager.json",self.settings)
             if self.settings.get("production_setup") is True and origin==PRODUCTION_ORIGIN and not development:
                 self.retry_at=0
                 self.failures=0
