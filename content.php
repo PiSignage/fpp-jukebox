@@ -68,6 +68,16 @@ $themePresets = [
         'playingBorder' => '#ff9b50',
         'queuedBorder' => '#d8b4fe'
     ],
+    'lights' => [
+        'name' => 'Festive Lights',
+        'background' => '#0f1f1d',
+        'cardBackground' => '#234640',
+        'text' => '#f6f1e4',
+        'accent' => '#ffbe3d',
+        'accentText' => '#0f1f1d',
+        'playingBorder' => '#ffbe3d',
+        'queuedBorder' => '#a9c2ba'
+    ],
 ];
 
 function validateThemeColour($value, $default)
@@ -124,6 +134,7 @@ if (
         'halloween',
         'ocean',
         'purple',
+        'lights',
         'custom'
     );
 
@@ -237,7 +248,7 @@ if (
         'qrcode' => $qrcodeConfig,
         'theme' => $themeConfig,
         'ui' => [
-            'layout' => in_array($_POST['jukeboxLayout'] ?? '', ['grid', 'list'], true)
+            'layout' => in_array($_POST['jukeboxLayout'] ?? '', ['grid', 'list', 'split'], true)
                 ? $_POST['jukeboxLayout'] : 'grid',
             'highlightPlaying' => isset($_POST['highlightPlaying']),
             'highlightQueued' => isset($_POST['highlightQueued']),
@@ -759,6 +770,23 @@ usort(
         display: none;
     }
 
+    .theme-preview-split {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        grid-template-rows: auto 1fr auto;
+        column-gap: 16px;
+    }
+
+    .theme-preview-split .theme-preview-header {
+        grid-column: 1 / -1;
+    }
+
+    .theme-preview-split .theme-preview-grid {
+        grid-column: 2;
+        grid-row: 2 / span 2;
+        margin-bottom: 0;
+    }
+
     .theme-preview-playing {
         outline: 3px solid var(--preview-playing-border, var(--preview-accent));
         outline-offset: -3px;
@@ -1200,6 +1228,7 @@ usort(
                     <select name="jukeboxLayout" id="jukeboxLayout" class="form-control">
                         <option value="grid" <?= $config['ui']['layout'] === 'grid' ? 'selected' : '' ?>>Grid Layout</option>
                         <option value="list" <?= $config['ui']['layout'] === 'list' ? 'selected' : '' ?>>List Layout</option>
+                        <option value="split" <?= $config['ui']['layout'] === 'split' ? 'selected' : '' ?>>Split Layout (Now Playing beside the songs)</option>
                     </select>
                     <div class="form-text">Choose how songs are displayed on the touchscreen.</div>
                 </div>
@@ -2693,8 +2722,10 @@ usort(
         const previewSettings = ['highlightPlaying', 'highlightQueued', 'showQueuePositions', 'showMostPopular'];
 
         function updatePreviewLayout() {
-            const list = previewLayout?.value === 'list';
+            const split = previewLayout?.value === 'split';
+            const list = split || previewLayout?.value === 'list';
             themePreview.classList.toggle('theme-preview-list', list);
+            themePreview.classList.toggle('theme-preview-split', split);
             const enabled = key => document.querySelector('[name="' + key + '"]')?.checked !== false;
             themePreview.querySelectorAll('[data-preview-song]').forEach(card => {
                 const playing = card.dataset.previewSong === '1' && enabled('highlightPlaying');

@@ -126,6 +126,13 @@
                 </button>
 
             </div>
+
+            <!-- Upcoming songs, shown by the split layout only -->
+            <div id="splitQueue" class="split-queue d-none">
+                <h2>Up Next</h2>
+                <ol id="splitQueueList"></ol>
+                <p id="splitQueueNote"></p>
+            </div>
         </div>
 
         <div

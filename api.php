@@ -608,6 +608,15 @@ function jukeboxGetStatus()
     $contentType = $config['contentType'] ?? 'sequence';
     $contentFilename = jukeboxReportedContentFilename($status, $contentType);
 
+    // The item FPP is playing now, including one inside a background playlist.
+    $currentFilename = '';
+    if ($playing) {
+        $currentFilename = jukeboxFilenameFromPath($status['current_sequence'] ?? '');
+        if ($currentFilename === '') {
+            $currentFilename = jukeboxFilenameFromPath($status['current_song'] ?? '');
+        }
+    }
+
     $millisecondsElapsed = null;
     $secondsRemaining = null;
     if ($statusName === 'playing') {
@@ -644,6 +653,7 @@ function jukeboxGetStatus()
         'playlist' => $playlist,
         'backgroundPlaying' => $backgroundPlaying,
         'contentFilename' => $contentFilename,
+        'currentFilename' => $currentFilename,
         // 'fppStatus' => $status,
         'milliseconds_elapsed' => $millisecondsElapsed,
         'seconds_remaining' => $secondsRemaining,

@@ -223,4 +223,27 @@ final class BackgroundPlaybackTest extends TestCase
         $data = $this->call('status', [$this->fppStatus($status)]);
         self::assertSame($expected, $data['backgroundPlaying']);
     }
+
+    public static function currentFiles(): iterable
+    {
+        yield 'sequence inside playlist' => ['playing', 'Song A.fseq', 'Music.mp3', 'Song A.fseq'];
+        yield 'media only item' => ['playing', '', 'Announcement.mp3', 'Announcement.mp3'];
+        yield 'paths are reduced to filenames' => ['playing', '/home/fpp/media/sequences/Song A.fseq', '', 'Song A.fseq'];
+        yield 'nothing reported' => ['playing', '', '', ''];
+        yield 'stale idle filename' => ['idle', 'Song A.fseq', 'Music.mp3', ''];
+    }
+
+    /** @dataProvider currentFiles */
+    public function testStatusReportsFilePlayingInsideBackgroundPlaylist(
+        string $statusName, string $sequence, string $song, string $expected
+    ): void {
+        $this->sandbox->config(['backgroundType' => 'playlist', 'backgroundSequence' => 'Main Show']);
+        $data = $this->call('status', [$this->fppStatus([
+            'status_name' => $statusName,
+            'current_playlist' => ['playlist' => 'Main Show', 'type' => 'both'],
+            'current_sequence' => $sequence,
+            'current_song' => $song,
+        ])]);
+        self::assertSame($expected, $data['currentFilename']);
+    }
 }
