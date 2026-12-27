@@ -27,6 +27,7 @@ class Manager:
     def __init__(self):
         self.settings=c.load("manager.json")
         self.child=None
+        self.started_at=0
         self.enabled=False
         self.retry_at=0
         self.failures=0
@@ -45,6 +46,7 @@ class Manager:
         self.enabled=value
     def start(self):
         if self.enabled and time.monotonic()>=self.retry_at and self.child is None and (c.STATE/"credentials.json").is_file():
+            self.started_at=time.monotonic()
             self.child=subprocess.Popen([sys.executable,str(Path(c.__file__).resolve()),"run"])
     def handle(self,data):
         if not isinstance(data,dict) or not authorize(data.get("key"),self.settings):
@@ -76,6 +78,8 @@ class Manager:
         elif action=="sync":
             if not self.child or self.child.poll() is not None:
                 return {"ok":False,"message":"Enable the controller first."}
+            if time.monotonic()-self.started_at<3:
+                return {"ok":False,"message":"Controller starting. Try again shortly."}
             self.child.send_signal(signal.SIGUSR1)
             return {"ok":True,"message":"Synchronisation requested."}
         elif action=="forget":
@@ -91,6 +95,7 @@ class Manager:
             if code==3:
                 self.set_enabled(False)
             else:
+                if time.monotonic()-self.started_at>=60: self.failures=0
                 self.failures+=1
                 delay=min(60,2**min(self.failures,6))
                 self.retry_at=time.monotonic()+delay

@@ -30,12 +30,19 @@
         }
     ],
     "privacy": {
-        "summary": "The plugin operates locally without registration or a license server. Optional QR codes may direct guests to external websites.",
-        "sends": [],
-        "collects": [],
+        "summary": "Local operation requires no registration. Optional Jukebox Online sends show configuration, song catalogue, artwork and playback/queue status to a paired website and receives guest song requests. Optional QR codes may direct guests to external websites.",
+        "sends": [
+            "Optional online integration: show configuration, song names, artwork, playback and queue status, controller authentication and request results"
+        ],
+        "collects": [
+            "Local song selection statistics",
+            "Optional online controller credentials and request execution journal"
+        ],
         "sensors": [],
-        "remoteAccess": "none",
-        "systemChanges": [],
+        "remoteAccess": "Optional outbound authenticated connection for song requests; no remote shell access",
+        "systemChanges": [
+            "Optional systemd manager service and socket"
+        ],
         "closedCode": false,
         "other": "none"
     }

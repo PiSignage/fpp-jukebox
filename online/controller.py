@@ -115,6 +115,9 @@ class Cloud:
         self.origin = url(credentials["url"], self.development)
         self.base = self.origin + "/api/v1/controller"
         self.token = credentials["token"]
+        self.controller_id = credentials["controller_id"]
+        if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", self.controller_id):
+            raise ValueError("Invalid controller identity")
         if not re.fullmatch("[a-f0-9]{64}", self.token):
             raise ValueError("Invalid token")
     def call(self, method, path, data=None, **kwargs):
