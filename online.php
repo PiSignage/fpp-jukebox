@@ -21,7 +21,8 @@ $escape = static function ($value) { return htmlspecialchars((string)$value, ENT
 </table>
 <p><button type="button" onclick="location.reload()">Refresh status</button></p>
 <h3>Pairing and service management</h3>
-<p>The trusted HTTPS website origin and administration key must first be provisioned over SSH. The key is required for every action; it is never stored by this page.</p>
+<p><strong>Security:</strong> HTTP/WS development mode is available only through explicit SSH provisioning for private IPv4 test servers. Never use production credentials in this mode.</p>
+<p>The trusted website origin and administration key must first be provisioned over SSH. The key is required for every action; it is never stored by this page.</p>
 <?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
 <form method="post" autocomplete="off">
 <label>Administration key <input type="password" name="online_key" required minlength="20" maxlength="256" autocomplete="off"></label>

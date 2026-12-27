@@ -15,11 +15,12 @@ import controller as c
 def authorize(key, settings):
     return isinstance(key,str) and len(key)<=256 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(),settings.get("key_hash",""))
 
-def provision():
-    origin=c.url(input("Trusted HTTPS website origin: ").strip())
+def provision(development=False):
+    if development: print("WARNING: HTTP/WS exposes test credentials on the network.")
+    origin=c.url(input("Trusted website origin: ").strip(), development)
     key=getpass.getpass("New administration key (at least 20 characters): ")
     if len(key)<20 or len(key)>256: raise ValueError("Invalid key length")
-    c.save("manager.json",{"origin":origin,"key_hash":hashlib.sha256(key.encode()).hexdigest()})
+    c.save("manager.json",{"origin":origin,"development":development,"key_hash":hashlib.sha256(key.encode()).hexdigest()})
 
 class Manager:
     def __init__(self):
@@ -52,9 +53,10 @@ class Manager:
                 return {"ok":False,"message":"Invalid pairing code."}
             self.set_enabled(False)
             self.stop()
-            origin=self.settings["origin"]
+            development=self.settings.get("development") is True
+            origin=c.url(self.settings["origin"], development)
             result=c.request(origin+"/api/v1/controller/pair","POST",{"code":code})
-            c.save("credentials.json",{"url":origin,"token":result["token"],"controller_id":result["controller_id"]})
+            c.save("credentials.json",{"url":origin,"development":development,"token":result["token"],"controller_id":result["controller_id"]})
         elif action=="enable":
             if not (c.STATE/"credentials.json").is_file(): return {"ok":False,"message":"Pair first."}
             self.set_enabled(True)
@@ -103,4 +105,5 @@ class Manager:
 
 if __name__=="__main__":
     if sys.argv[1:]==["provision"]: provision()
+    elif sys.argv[1:]==["provision","--development"]: provision(True)
     else: Manager().run()

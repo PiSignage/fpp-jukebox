@@ -4,6 +4,7 @@ import asyncio
 import base64
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,10 @@ from io import BytesIO
 from PIL import Image
 from websockets.asyncio.client import connect
 
+class NoRedirectConnect(connect):
+    def process_redirect(self, exc):
+        return exc
+
 LOCAL = "http://127.0.0.1/api/plugin/fpp-jukebox"
 STATE = Path.home() / ".fpp-jukebox-online"
 MAX_IMAGE = 512 * 1024
@@ -28,11 +33,35 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
-def url(value):
+def private_ipv4(host):
+    try:
+        ip = ipaddress.IPv4Address(host)
+        return any(ip in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+    except ValueError:
+        return False
+
+def url(value, development=False):
     p = urlsplit(value)
-    if p.scheme != "https" or not p.hostname or p.username or p.password or p.query or p.fragment or p.path not in ("", "/"):
-        raise ValueError("An HTTPS server origin is required")
+    if not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment or p.path not in ("", "/"):
+        raise ValueError("Invalid server origin")
+    if p.port is not None and not 1 <= p.port <= 65535:
+        raise ValueError("Invalid port")
+    if p.scheme != "https" and not (development is True and p.scheme == "http" and private_ipv4(p.hostname)):
+        raise ValueError("HTTPS required unless private IPv4 development mode is explicitly enabled")
     return value.rstrip("/")
+
+def websocket_target(origin, ws, development=False):
+    host = ws["host"]
+    port = int(ws["port"])
+    if not 1 <= port <= 65535 or not re.fullmatch(r"[a-zA-Z0-9.-]+", host):
+        raise ValueError("Invalid WebSocket address")
+    if ws["scheme"] == "https":
+        scheme = "wss"
+    elif ws["scheme"] == "http" and development is True and urlsplit(origin).scheme == "http" and private_ipv4(host) and host == urlsplit(origin).hostname:
+        scheme = "ws"
+    else:
+        raise ValueError("WSS required")
+    return f"{scheme}://{host}:{port}/app/{quote(ws['key'],safe='')}?protocol=7&client=python&version=1.0"
 
 def save(name, data):
     STATE.mkdir(mode=0o700, exist_ok=True)
@@ -79,7 +108,9 @@ def request(target, method="GET", data=None, token=None, raw=None, content_type=
 
 class Cloud:
     def __init__(self, credentials):
-        self.base = url(credentials["url"]) + "/api/v1/controller"
+        self.development = credentials.get("development") is True
+        self.origin = url(credentials["url"], self.development)
+        self.base = self.origin + "/api/v1/controller"
         self.token = credentials["token"]
         if not re.fullmatch("[a-f0-9]{64}", self.token):
             raise ValueError("Invalid token")
@@ -174,9 +205,8 @@ async def websocket(cloud, status):
     while True:
         try:
             ws=await asyncio.to_thread(cloud.call,"GET","/websocket")
-            if ws["scheme"]!="https": raise ValueError("WSS required")
-            target=f"wss://{ws['host']}:{int(ws['port'])}/app/{quote(ws['key'],safe='')}?protocol=7&client=python&version=1.0"
-            async with connect(target,open_timeout=10,close_timeout=2,ping_interval=20,ping_timeout=20,max_size=65536,proxy=None) as socket:
+            target=websocket_target(cloud.origin, ws, cloud.development)
+            async with NoRedirectConnect(target,open_timeout=10,close_timeout=2,ping_interval=20,ping_timeout=20,max_size=65536,proxy=None) as socket:
                 async for raw in socket:
                     event=json.loads(raw)
                     name=event.get("event")
@@ -243,12 +273,14 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("command",choices=["pair","run","status","forget"])
     parser.add_argument("--url")
+    parser.add_argument("--development", action="store_true", help="Allow plaintext HTTP/WS to a private IPv4 test server")
     args=parser.parse_args()
     if args.command=="pair":
-        origin=url(args.url)
+        origin=url(args.url, args.development)
+        if args.development: print("WARNING: Test credentials only; HTTP/WS traffic is unencrypted.")
         code=getpass.getpass("Pairing code: ").strip()
         result=request(origin+"/api/v1/controller/pair","POST",{"code":code})
-        save("credentials.json",{"url":origin,"token":result["token"],"controller_id":result["controller_id"]})
+        save("credentials.json",{"url":origin,"development":args.development,"token":result["token"],"controller_id":result["controller_id"]})
         print("Paired. Remote playback is disabled in this stage.")
     elif args.command=="run": asyncio.run(run())
     elif args.command=="status": print(json.dumps(load("status.json"),indent=2))
