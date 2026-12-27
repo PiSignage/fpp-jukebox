@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import signal
 import subprocess
 import sys
 import time
@@ -68,6 +69,11 @@ class Manager:
             if not self.enabled: return {"ok":False,"message":"Enable first."}
             self.stop()
             self.start()
+        elif action=="sync":
+            if not self.child or self.child.poll() is not None:
+                return {"ok":False,"message":"Enable the controller first."}
+            self.child.send_signal(signal.SIGUSR1)
+            return {"ok":True,"message":"Synchronisation requested."}
         elif action=="forget":
             self.set_enabled(False)
             self.stop()

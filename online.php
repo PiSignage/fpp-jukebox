@@ -10,8 +10,8 @@ $escape = static function ($value) { return htmlspecialchars((string)$value, ENT
 ?>
 <h2>Jukebox Online</h2>
 <p>Optional online controller. Local playback continues independently.</p>
-<p><strong>Development preview:</strong> Remote song selection is disabled.</p>
-<table class="table table-striped">
+<p>Online song selection follows local availability and scheduling.</p>
+<table id="online-status-table" class="table table-striped">
 <tr><th>Controller state</th><td><?= $escape($online['state'] ?? 'unknown') ?></td></tr>
 <tr><th>WebSocket</th><td><?= $escape($online['websocket'] ?? 'unknown') ?></td></tr>
 <tr><th>Last successful sync</th><td><?= $escape(isset($online['last_sync']) ? date('Y-m-d H:i:s', $online['last_sync']) : 'Not available') ?></td></tr>
@@ -20,6 +20,7 @@ $escape = static function ($value) { return htmlspecialchars((string)$value, ENT
 <tr><th>Last error</th><td><?= $escape($online['error'] ?? 'None reported') ?></td></tr>
 </table>
 <p><button type="button" onclick="location.reload()">Refresh status</button></p>
+<div id="online-sync-progress"><progress max="<?= max(1,(int)($online['sync_total'] ?? 0)) ?>" value="<?= (int)($online['sync_done'] ?? 0) ?>"></progress> <span><?= $escape(($online['sync_phase'] ?? 'Idle') . ' — ' . ($online['sync_done'] ?? 0) . ' / ' . ($online['sync_total'] ?? 0)) ?></span></div>
 <h3>Pairing and service management</h3>
 <p><strong>Security:</strong> HTTP/WS development mode is available only through explicit SSH provisioning for private IPv4 test servers. Never use production credentials in this mode.</p>
 <p>The trusted website origin and administration key must first be provisioned over SSH. The key is required for every action; it is never stored by this page.</p>
@@ -32,7 +33,18 @@ $escape = static function ($value) { return htmlspecialchars((string)$value, ENT
 <button name="online_action" value="enable">Enable</button>
 <button name="online_action" value="disable">Disable</button>
 <button name="online_action" value="restart">Restart</button>
+<button name="online_action" value="sync">Sync Now</button>
 <button name="online_action" value="forget" onclick="return confirm('Revoke this controller on the website first. Remove local credentials?')">Forget pairing</button>
 </p>
 </form>
 <p>Use this page only over a trusted HTTPS administration connection. Forgetting pairing removes local credentials; revoke the controller on the website separately.</p>
+
+<script>
+(async function refreshOnlineStatus(){
+ try {
+  const response=await fetch(location.href,{cache:'no-store',signal:AbortSignal.timeout(5000)});
+  if(response.ok){const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+   for(const id of ['online-status-table','online-sync-progress']){const next=doc.getElementById(id),current=document.getElementById(id);if(next&&current)current.replaceChildren(...Array.from(next.childNodes));}}
+ }catch(e){}finally{setTimeout(refreshOnlineStatus,2000);}
+})();
+</script>

@@ -56,6 +56,15 @@ def cycle(cloud,path,play):
         now=int(time.time())
         with db:
             db.execute("DELETE FROM requests WHERE expires<?",(now-86400,))
+        flush(cloud,db,now)
+        item=cloud.call("POST","/requests/claim",{}).get("request")
+        if item:
+            execute(db,item,play)
+            flush(cloud,db,int(time.time()))
+    finally:
+        db.close()
+
+def flush(cloud,db,now):
         for ident,result in db.execute("SELECT id,result FROM requests WHERE sent=0 AND result IS NOT NULL AND expires+300>=?",(now,)).fetchall():
             try:
                 cloud.call("POST","/requests/"+ident+"/ack",json.loads(result))
@@ -63,7 +72,3 @@ def cycle(cloud,path,play):
                 if exc.code not in (404,409,422): raise
             with db:
                 db.execute("UPDATE requests SET sent=1 WHERE id=?",(ident,))
-        item=cloud.call("POST","/requests/claim",{}).get("request")
-        if item: execute(db,item,play)
-    finally:
-        db.close()

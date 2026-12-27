@@ -4,6 +4,7 @@ import asyncio
 import base64
 import getpass
 import fcntl
+import signal
 from remote_requests import cycle
 import hashlib
 import ipaddress
@@ -77,7 +78,7 @@ def save(name, data):
     os.replace(tmp, STATE / name)
 
 def publish_status(status):
-    safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors") if k in status}
+    safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors","sync_done","sync_total","sync_phase") if k in status}
     safe["updated_at"] = int(time.time())
     save("status.json", safe)
     if PUBLIC_STATUS.parent.is_dir():
@@ -184,9 +185,10 @@ def artwork_bytes(path):
             if len(out.getvalue())<=MAX_IMAGE: return out.getvalue()
     raise ValueError("Artwork exceeds upload limit")
 
-def sync_artwork(cloud, songs, hashes):
+def sync_artwork(cloud, songs, hashes, progress=lambda done,total: None):
     errors = 0
-    for song in songs:
+    for index,song in enumerate(songs):
+        progress(index,len(songs))
         ident=song["id"]
         try:
             if not song.get("artwork"):
@@ -201,6 +203,7 @@ def sync_artwork(cloud, songs, hashes):
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 401: raise
             errors += 1
             print("Artwork sync failed:",type(exc).__name__,flush=True)
+    progress(len(songs),len(songs))
     return errors
 
 async def websocket(cloud, status, wake):
@@ -218,6 +221,7 @@ async def websocket(cloud, status, wake):
                         await socket.send(json.dumps({"event":"pusher:subscribe","data":{"channel":ws["channel"],"auth":auth["auth"]}}))
                     elif name=="pusher_internal:subscription_succeeded" and event.get("channel")==ws["channel"]:
                         status["websocket"]="subscribed"
+                        wake.set()
                     elif name=="pusher:ping":
                         await socket.send(json.dumps({"event":"pusher:pong","data":{}}))
                     elif name=="pusher:error": raise ValueError("Reverb error")
@@ -228,7 +232,7 @@ async def websocket(cloud, status, wake):
         finally: status["websocket"]="disconnected"
         await asyncio.sleep(5)
 
-async def remote_worker(cloud,wake):
+async def remote_worker(cloud,wake,status):
     while True:
         wake.clear()
         try:
@@ -237,7 +241,7 @@ async def remote_worker(cloud,wake):
         except Exception as exc:
             print("Remote request cycle:",type(exc).__name__,flush=True)
         try:
-            await asyncio.wait_for(wake.wait(),timeout=2)
+            await asyncio.wait_for(wake.wait(),timeout=10 if status.get("websocket")=="subscribed" else 2)
         except asyncio.TimeoutError:
             pass
 
@@ -260,10 +264,15 @@ async def run():
     status={"websocket":"connecting","state":"connecting"}
     wake=asyncio.Event()
     task=asyncio.create_task(websocket(cloud,status,wake))
-    worker=asyncio.create_task(remote_worker(cloud,wake))
+    worker=asyncio.create_task(remote_worker(cloud,wake,status))
     queue_task=asyncio.create_task(queue_worker())
     previous=None
     last_catalog=0
+    last_playback=0
+    last_signature=None
+    last_artwork=None
+    force=asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1,force.set)
     try:
         while True:
             try:
@@ -271,18 +280,34 @@ async def run():
                 current=await asyncio.to_thread(local,"/status")
                 songs=(await asyncio.to_thread(local,"/sequences"))["sequences"]
                 queue=(await asyncio.to_thread(local,"/queue"))["queue"]
+                manual=force.is_set()
+                force.clear()
                 payload=configuration(config,current)
-                if payload!=previous:
+                if manual or payload!=previous:
                     await asyncio.to_thread(cloud.call,"PUT","/configuration",payload)
                     previous=payload
                 catalog=[{"sequence":s["id"],"title":s["title"] or s["id"]} for s in songs]
-                if time.monotonic()-last_catalog>=60 or status.get("catalog")!=catalog:
+                artwork_signature=[(song["id"],song.get("artwork")) for song in songs]
+                if manual or status.get("catalog")!=catalog or artwork_signature!=last_artwork or time.monotonic()-last_catalog>=300:
                     result=await asyncio.to_thread(cloud.call,"PUT","/songs",{"songs":catalog})
                     status["catalog"]=catalog
                     last_catalog=time.monotonic()
                     status["song_count"]=len(catalog)
-                    status["artwork_errors"]=await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {})
-                await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue))
+                    last_artwork=artwork_signature
+                    await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue))
+                    def progress(done,total):
+                        status.update(sync_phase="artwork",sync_done=done,sync_total=total)
+                        publish_status(status)
+                    status["artwork_errors"]=await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {},progress)
+                    status["sync_phase"]="complete"
+                    current=await asyncio.to_thread(local,"/status")
+                    queue=(await asyncio.to_thread(local,"/queue"))["queue"]
+                state=playback(config,current,songs,queue)
+                signature=(state["current"],state["queue"],state["mostPopular"],state["lockoutRemaining"]>0)
+                if manual or signature!=last_signature or time.monotonic()-last_playback>=10:
+                    await asyncio.to_thread(cloud.call,"PUT","/playback",state)
+                    last_signature=signature
+                    last_playback=time.monotonic()
                 status.update(state="synced",last_sync=int(time.time()))
                 status.pop("error",None)
             except urllib.error.HTTPError as exc:
@@ -293,7 +318,10 @@ async def run():
             except Exception as exc:
                 status.update(state="error",error=type(exc).__name__)
             publish_status(status)
-            await asyncio.sleep(5)
+            try:
+                await asyncio.wait_for(force.wait(),timeout=1)
+            except asyncio.TimeoutError:
+                pass
     finally:
         for job in (task,worker,queue_task): job.cancel()
         await asyncio.gather(task,worker,queue_task,return_exceptions=True)

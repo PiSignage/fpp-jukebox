@@ -10,10 +10,10 @@ function jukeboxOnlineStatusView($path = '/run/fpp-jukebox-online/status.json', 
         return ['state' => 'inactive', 'websocket' => 'unknown'];
     }
     $result = [];
-    foreach (['state', 'websocket', 'error'] as $key) {
+    foreach (['state', 'websocket', 'error', 'sync_phase'] as $key) {
         if (is_string($data[$key] ?? null)) $result[$key] = substr($data[$key], 0, 80);
     }
-    foreach (['last_sync', 'song_count', 'artwork_errors'] as $key) {
+    foreach (['last_sync', 'song_count', 'artwork_errors', 'sync_done', 'sync_total'] as $key) {
         if (is_int($data[$key] ?? null) && $data[$key] >= 0) $result[$key] = $data[$key];
     }
     return $result;
