@@ -36,6 +36,13 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 .jbo-table th,.jbo-table td{text-align:left;padding:9px;border-bottom:1px solid #9994}
 .jbo-card progress{width:100%}
 .jbo-actions button[hidden]{display:none!important}
+.jbo-feedback{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin:16px 0;border:1px solid;border-left-width:4px;border-radius:8px;line-height:1.5}
+.jbo-feedback-success{background:#eaf7ee;color:#14532d;border-color:#26934e}
+.jbo-feedback-error{background:#fff0f0;color:#842029;border-color:#c43b48}
+.jbo-feedback-icon{flex:none;width:24px;height:24px;line-height:22px;text-align:center;border:1px solid currentColor;border-radius:50%;font-weight:bold}
+.jbo-feedback strong{display:block;margin-bottom:3px}
+.jbo-feedback-close{margin-left:auto;flex:none;background:transparent;color:inherit;border:0;font-size:24px;line-height:1;cursor:pointer;padding:2px 5px}
+.jbo-feedback-close:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 </style>
 <div class="jbo-wrap">
 <section class="jbo-card">
@@ -44,7 +51,14 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <hr class="jbo-rule">
 <p class="jbo-muted">Website</p>
 <p><a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">jukebox-online.fpp-zettle.co.uk</a></p>
-<?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
+<?php if ($result !== null): ?>
+<?php $actionOk = ($result['ok'] ?? false) === true; ?>
+<div class="jbo-feedback <?= $actionOk ? 'jbo-feedback-success' : 'jbo-feedback-error' ?>" role="<?= $actionOk ? 'status' : 'alert' ?>" aria-atomic="true">
+<span class="jbo-feedback-icon" aria-hidden="true"><?= $actionOk ? '&#10003;' : '!' ?></span>
+<div><strong><?= $actionOk ? 'Request accepted' : 'Action unsuccessful' ?></strong><div><?= $escape($result['message']) ?></div></div>
+<button type="button" class="jbo-feedback-close" aria-label="Dismiss message" onclick="this.parentElement.remove()">&times;</button>
+</div>
+<?php endif; ?>
 <form method="post" autocomplete="off">
 <input type="hidden" name="online_csrf" value="<?= $escape($csrf) ?>">
 <?php if ($csrf === ""): ?><p>Online management unavailable. Run the plugin installer again.</p><?php endif; ?>
