@@ -1,8 +1,10 @@
-"""Optional read-only Jukebox Online synchronisation. No playback commands."""
+"""Optional Jukebox Online synchronisation and remote requests."""
 import argparse
 import asyncio
 import base64
 import getpass
+import fcntl
+from remote_requests import cycle
 import hashlib
 import ipaddress
 import json
@@ -201,7 +203,7 @@ def sync_artwork(cloud, songs, hashes):
             print("Artwork sync failed:",type(exc).__name__,flush=True)
     return errors
 
-async def websocket(cloud, status):
+async def websocket(cloud, status, wake):
     while True:
         try:
             ws=await asyncio.to_thread(cloud.call,"GET","/websocket")
@@ -219,16 +221,47 @@ async def websocket(cloud, status):
                     elif name=="pusher:ping":
                         await socket.send(json.dumps({"event":"pusher:pong","data":{}}))
                     elif name=="pusher:error": raise ValueError("Reverb error")
-                    # Stage 7C will handle song.requested; never claim here.
+                    elif name=="song.requested" and event.get("channel")==ws["channel"]:
+                        wake.set()
         except asyncio.CancelledError: raise
         except Exception: pass
         finally: status["websocket"]="disconnected"
         await asyncio.sleep(5)
 
+async def remote_worker(cloud,wake):
+    while True:
+        wake.clear()
+        try:
+            await asyncio.to_thread(cycle,cloud,STATE/"requests.sqlite3",
+                                    lambda sequence: request(LOCAL+"/play","POST",{"sequence":sequence}))
+        except Exception as exc:
+            print("Remote request cycle:",type(exc).__name__,flush=True)
+        try:
+            await asyncio.wait_for(wake.wait(),timeout=2)
+        except asyncio.TimeoutError:
+            pass
+
+async def queue_worker():
+    while True:
+        try:
+            current=await asyncio.to_thread(local,"/status")
+            if current.get("advanceRequired") is True:
+                await asyncio.to_thread(request,LOCAL+"/queue/advance","POST",{})
+            elif not current.get("pendingInsertion") and (not current.get("playing") or current.get("backgroundPlaying") or not current.get("available")):
+                queue=await asyncio.to_thread(local,"/queue")
+                if queue.get("queue"):
+                    await asyncio.to_thread(request,LOCAL+"/queue/next","POST",{})
+        except Exception:
+            pass
+        await asyncio.sleep(1)
+
 async def run():
     cloud=Cloud(load("credentials.json"))
     status={"websocket":"connecting","state":"connecting"}
-    task=asyncio.create_task(websocket(cloud,status))
+    wake=asyncio.Event()
+    task=asyncio.create_task(websocket(cloud,status,wake))
+    worker=asyncio.create_task(remote_worker(cloud,wake))
+    queue_task=asyncio.create_task(queue_worker())
     previous=None
     last_catalog=0
     try:
@@ -239,8 +272,6 @@ async def run():
                 songs=(await asyncio.to_thread(local,"/sequences"))["sequences"]
                 queue=(await asyncio.to_thread(local,"/queue"))["queue"]
                 payload=configuration(config,current)
-                # Read-only preview must not accept public requests before Stage 7C.
-                payload["available"]=False
                 if payload!=previous:
                     await asyncio.to_thread(cloud.call,"PUT","/configuration",payload)
                     previous=payload
@@ -264,8 +295,8 @@ async def run():
             publish_status(status)
             await asyncio.sleep(5)
     finally:
-        task.cancel()
-        await asyncio.gather(task,return_exceptions=True)
+        for job in (task,worker,queue_task): job.cancel()
+        await asyncio.gather(task,worker,queue_task,return_exceptions=True)
         if status["state"]!="authentication_failed": status["state"]="stopped"
         publish_status(status)
 
@@ -281,8 +312,12 @@ def main():
         code=getpass.getpass("Pairing code: ").strip()
         result=request(origin+"/api/v1/controller/pair","POST",{"code":code})
         save("credentials.json",{"url":origin,"development":args.development,"token":result["token"],"controller_id":result["controller_id"]})
-        print("Paired. Remote playback is disabled in this stage.")
-    elif args.command=="run": asyncio.run(run())
+        print("Paired.")
+    elif args.command=="run":
+        STATE.mkdir(mode=0o700,exist_ok=True)
+        with (STATE/"controller.lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            asyncio.run(run())
     elif args.command=="status": print(json.dumps(load("status.json"),indent=2))
     elif args.command=="forget": (STATE/"credentials.json").unlink(missing_ok=True)
 
