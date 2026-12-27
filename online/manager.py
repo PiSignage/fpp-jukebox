@@ -18,6 +18,19 @@ def authorize(key, settings):
 
 PRODUCTION_ORIGIN = "https://jukebox-online.fpp-zettle.co.uk"
 
+def provision_automatic():
+    if not (c.STATE/"manager.json").exists():
+        c.save("enabled.json",{"enabled":False})
+        c.save("manager.json",{"origin":PRODUCTION_ORIGIN,"development":False,"production_setup":True})
+
+def service_key():
+    key=Path("/etc/fpp-jukebox-online/admin.key").read_text().strip()
+    if not re.fullmatch("[a-f0-9]{64}",key): raise ValueError("Invalid service credential")
+    return key
+
+def authorize_service(key):
+    return isinstance(key,str) and len(key)==64 and hmac.compare_digest(key,service_key())
+
 def provision_production():
     key=getpass.getpass("New administration key (at least 20 characters): ")
     if not 20<=len(key)<=256: raise ValueError("Invalid key length")
@@ -59,7 +72,7 @@ class Manager:
             self.started_at=time.monotonic()
             self.child=subprocess.Popen([sys.executable,str(Path(c.__file__).resolve()),"run"])
     def handle(self,data):
-        if not isinstance(data,dict) or not authorize(data.get("key"),self.settings):
+        if not isinstance(data,dict) or not authorize_service(data.get("key")):
             return {"ok":False,"message":"Administration authentication failed."}
         action=data.get("action")
         if action in ("pair","pair-production"):
@@ -150,4 +163,5 @@ if __name__=="__main__":
     if sys.argv[1:]==["provision"]: provision()
     elif sys.argv[1:]==["provision","--development"]: provision(True)
     elif sys.argv[1:]==["provision-production"]: provision_production()
+    elif sys.argv[1:]==["provision-automatic"]: provision_automatic()
     else: Manager().run()

@@ -1,4 +1,18 @@
 <?php
+function jukeboxOnlineServiceKey(): string
+{
+    $key = @file_get_contents("/etc/fpp-jukebox-online/admin.key");
+    $key = is_string($key) ? trim($key) : "";
+    return preg_match("/\\A[a-f0-9]{64}\\z/", $key) ? $key : "";
+}
+function jukeboxOnlineCsrf(string $key): string
+{
+    return $key === "" ? "" : hash_hmac("sha256", "jukebox-online-admin-csrf-v1", $key);
+}
+function jukeboxOnlineValidCsrf(string $expected, $provided): bool
+{
+    return $expected !== "" && is_string($provided) && hash_equals($expected, $provided);
+}
 function jukeboxOnlineAdminRequest($action, $key, $code = '')
 {
     if (!in_array($action, ['pair','pair-production','enable','disable','restart','sync','forget'], true) ||

@@ -2,8 +2,15 @@
 require_once __DIR__ . '/online/status_view.php';
 require_once __DIR__ . '/online/admin_client.php';
 $result = null;
+$serviceKey = jukeboxOnlineServiceKey();
+$csrf = jukeboxOnlineCsrf($serviceKey);
+if (!headers_sent()) header("Cache-Control: no-store");
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['online_action'])) {
-    $result = jukeboxOnlineAdminRequest($_POST['online_action'], $_POST['online_key'] ?? '', trim(is_string($_POST['online_code'] ?? null) ? $_POST['online_code'] : ''));
+    if (!jukeboxOnlineValidCsrf($csrf, $_POST['online_csrf'] ?? null) || in_array($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '', ['cross-site','same-site'], true)) {
+        $result = ['ok'=>false,'message'=>'Invalid administration request. Reload the page.'];
+    } else {
+        $result = jukeboxOnlineAdminRequest($_POST['online_action'], $serviceKey, trim(is_string($_POST['online_code'] ?? null) ? $_POST['online_code'] : ''));
+    }
 }
 $online = jukeboxOnlineStatusView();
 $escape = static function ($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); };
@@ -39,10 +46,12 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <p><a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">jukebox-online.fpp-zettle.co.uk</a></p>
 <?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
 <form method="post" autocomplete="off">
+<input type="hidden" name="online_csrf" value="<?= $escape($csrf) ?>">
+<?php if ($csrf === ""): ?><p>Online management unavailable. Run the plugin installer again.</p><?php endif; ?>
 <div id="jbo-guidance" data-state="<?= $escape($state) ?>">
-<?php if ($state === 'inactive'): ?><p>Online manager unavailable. Local playback is unaffected. For first-time optional setup, run the following command as an administrator on FPP:</p><pre>sudo bash /home/fpp/media/plugins/fpp-jukebox/online/setup-production.sh</pre><p>Choose an administration key when prompted, then return here to pair. Existing provisioning is retained.</p><?php elseif ($state === 'unpaired' || $state === 'authentication_failed'): ?><p>Generate a pairing code on the website to connect this controller.</p><?php elseif ($state === 'disabled'): ?><p>Online access is disabled. Enable to resume the existing pairing.</p><?php else: ?><p>Manage your existing connection below. Re-pair only if you intend to replace it.</p><?php endif; ?>
+<?php if ($state === 'inactive'): ?><p>Online manager unavailable. Local playback is unaffected. For first-time optional setup, run the following command as an administrator on FPP:</p><pre>sudo bash /home/fpp/media/plugins/fpp-jukebox/online/setup-production.sh</pre><p>This recovery command is only needed if automatic installation failed. Existing provisioning is retained.</p><?php elseif ($state === 'unpaired' || $state === 'authentication_failed'): ?><p>Generate a pairing code on the website to connect this controller.</p><?php elseif ($state === 'disabled'): ?><p>Online access is disabled. Enable to resume the existing pairing.</p><?php else: ?><p>Manage your existing connection below. Re-pair only if you intend to replace it.</p><?php endif; ?>
 </div>
-<label class="jbo-field">Administration key<input type="password" name="online_key" required minlength="20" maxlength="256" autocomplete="off"></label>
+
 <div id="jbo-quick-actions" class="jbo-actions">
 <button type="submit" name="online_action" value="enable" <?= $state === 'disabled' ? '' : 'hidden' ?>>Enable</button>
 <button type="submit" name="online_action" value="sync" <?= $state === 'synced' ? '' : 'hidden' ?>>Sync Now</button>
@@ -79,7 +88,7 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <tr><th>Last error</th><td><?= $escape($online['error'] ?? 'None reported') ?></td></tr>
 </table>
 <div id="online-sync-progress"><progress max="<?= max(1,(int)($online['sync_total'] ?? 0)) ?>" value="<?= (int)($online['sync_done'] ?? 0) ?>"></progress><span><?= $escape(($online['sync_phase'] ?? 'Idle') . ' — ' . ($online['sync_done'] ?? 0) . ' / ' . ($online['sync_total'] ?? 0)) ?></span></div>
-<div class="jbo-actions"><button type="button" onclick="location.reload()">Refresh status</button></div>
+<div class="jbo-actions"><button type="button" onclick="location.replace(location.href)">Refresh status</button></div>
 </section>
 </div>
 <script>

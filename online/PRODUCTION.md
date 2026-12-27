@@ -3,15 +3,9 @@
 Production origin: https://jukebox-online.fpp-zettle.co.uk.
 
 ## First installation
-The normal plugin installer prepares optional Python dependencies as fpp. It does not create a cloud account, pair a controller or enable remote playback. Local playback remains available if dependency preparation fails.
+The normal plugin installer prepares Python dependencies and installs an idle manager. Open Jukebox Online in FPP and enter a website pairing code. No separate administration key or SSH command is needed. If automatic setup fails, rerun sudo bash /home/fpp/media/plugins/fpp-jukebox/online/setup-production.sh.
 
-To opt in, run on FPP:
-```sh
-sudo bash /home/fpp/media/plugins/fpp-jukebox/online/setup-production.sh
-```
-Choose a unique administration key of at least 20 characters. Do not reuse your website password. Open Jukebox Online in FPP, generate a pairing code on the production website and enter the code and key. Successful production pairing enables synchronisation.
-
-The separate key is retained because FPP authentication and CSRF coverage for direct plugin PHP requests have not been verified. The Unix socket group alone is not an administrator authentication boundary. Never expose FPP administration to the public internet. Use a trusted HTTPS administration connection.
+The manager uses an internal credential outside the web root. PHP derives a separate CSRF token from it; the internal credential is never rendered. FPP administration access is the trust boundary. Enable FPP password protection and use trusted HTTPS administration; without password protection any network user able to access the administration page can manage online pairing. Other local PHP code running as www-data can access the internal credential. This is not isolation from other plugins.
 
 ## Upgrade and reinstall
 Existing provisioning and credentials are retained. An ordinary upgrade refreshes the installed manager. Reinstall restores the manager if private provisioning remains; after a successful uninstall the controller remains disabled until explicitly enabled. If setup was interrupted, rerun the setup command. It does not overwrite existing provisioning.

@@ -125,28 +125,10 @@ else
     log "=== Jukebox Place holder image found ==="
 fi
 
-# Prepare dependencies without enabling online access or changing credentials.
-# Fresh installations remain local-only until explicitly provisioned.
-if ! runuser -u fpp -- "${PLUGIN_PATH}/online/.venv/bin/python" -c "import websockets, PIL" >/dev/null 2>&1; then
-    log "Preparing optional online dependencies..."
-    if ! bash "${PLUGIN_PATH}/online/prepare-dependencies.sh"; then
-        log "Online dependency preparation failed; local jukebox remains installed."
-    fi
-fi
-
-# Only refresh an explicitly installed online integration.
-if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service ]]; then
-    log "Refreshing existing online manager..."
-    if ! bash "${PLUGIN_PATH}/online/refresh-manager.sh"; then
-        log "Online manager refresh failed; local jukebox remains installed."
-    fi
-elif [[ -f /home/fpp/.fpp-jukebox-online/manager.json ]]; then
-    log "Restoring previously provisioned online manager..."
-    if ! bash "${PLUGIN_PATH}/online/install-manager.sh"; then
-        log "Online manager restoration failed; local jukebox remains installed."
-    fi
+# Prepare and install an idle manager; no cloud pairing or enable on fresh install.
+if ! bash "${PLUGIN_PATH}/online/setup-production.sh"; then
+    log "Online setup failed; local jukebox remains installed."
 fi
 
 log "=== Jukebox install complete ==="
-
 exit 0
