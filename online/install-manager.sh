@@ -5,6 +5,7 @@ base=/home/fpp/media/plugins/fpp-jukebox/online
 test "$(id -u)" = 0
 test -x "$base/.venv/bin/python"
 test -f /home/fpp/.fpp-jukebox-online/manager.json
+runuser -u fpp -- "$base/.venv/bin/python" -c 'import websockets, PIL'
 if systemctl cat fpp-jukebox-online.service >/dev/null 2>&1; then
     systemctl disable --now fpp-jukebox-online.service
 fi

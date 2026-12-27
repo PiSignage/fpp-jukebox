@@ -140,6 +140,11 @@ if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service ]]; then
     if ! bash "${PLUGIN_PATH}/online/refresh-manager.sh"; then
         log "Online manager refresh failed; local jukebox remains installed."
     fi
+elif [[ -f /home/fpp/.fpp-jukebox-online/manager.json ]]; then
+    log "Restoring previously provisioned online manager..."
+    if ! bash "${PLUGIN_PATH}/online/install-manager.sh"; then
+        log "Online manager restoration failed; local jukebox remains installed."
+    fi
 fi
 
 log "=== Jukebox install complete ==="
