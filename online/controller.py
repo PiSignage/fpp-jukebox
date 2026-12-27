@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import time
+import tempfile
 import urllib.request
 import urllib.error
 from urllib.parse import urlsplit, unquote, quote
@@ -19,6 +20,7 @@ from websockets.asyncio.client import connect
 LOCAL = "http://127.0.0.1/api/plugin/fpp-jukebox"
 STATE = Path.home() / ".fpp-jukebox-online"
 MAX_IMAGE = 512 * 1024
+PUBLIC_STATUS = Path('/run/fpp-jukebox-online/status.json')
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -42,6 +44,20 @@ def save(name, data):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(tmp, STATE / name)
+
+def publish_status(status):
+    safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors") if k in status}
+    safe["updated_at"] = int(time.time())
+    save("status.json", safe)
+    if PUBLIC_STATUS.parent.is_dir():
+        with tempfile.NamedTemporaryFile(mode="w", dir=PUBLIC_STATUS.parent, delete=False) as stream:
+            tmp = Path(stream.name)
+            json.dump(safe, stream)
+        try:
+            tmp.chmod(0o644)
+            os.replace(tmp, PUBLIC_STATUS)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 def load(name):
     return json.loads((STATE / name).read_text())
@@ -136,6 +152,7 @@ def artwork_bytes(path):
     raise ValueError("Artwork exceeds upload limit")
 
 def sync_artwork(cloud, songs, hashes):
+    errors = 0
     for song in songs:
         ident=song["id"]
         try:
@@ -148,7 +165,10 @@ def sync_artwork(cloud, songs, hashes):
             body=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"sequence\"\r\n\r\n{ident}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"artwork\"; filename=\"artwork.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").encode()+raw+f"\r\n--{boundary}--\r\n".encode()
             cloud.call("POST","/artwork",raw=body,content_type="multipart/form-data; boundary="+boundary)
         except (OSError,ValueError) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 401: raise
+            errors += 1
             print("Artwork sync failed:",type(exc).__name__,flush=True)
+    return errors
 
 async def websocket(cloud, status):
     while True:
@@ -199,21 +219,25 @@ async def run():
                     result=await asyncio.to_thread(cloud.call,"PUT","/songs",{"songs":catalog})
                     status["catalog"]=catalog
                     last_catalog=time.monotonic()
-                    await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {})
+                    status["song_count"]=len(catalog)
+                    status["artwork_errors"]=await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {})
                 await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue))
                 status.update(state="synced",last_sync=int(time.time()))
+                status.pop("error",None)
             except urllib.error.HTTPError as exc:
                 status.update(state="error",error=f"HTTP {exc.code}")
-                if exc.code==401: break
+                if exc.code==401:
+                    status["state"]="authentication_failed"
+                    break
             except Exception as exc:
                 status.update(state="error",error=type(exc).__name__)
-            save("status.json",{k:v for k,v in status.items() if k!="catalog"})
+            publish_status(status)
             await asyncio.sleep(5)
     finally:
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
-        status["state"]="stopped"
-        save("status.json",{k:v for k,v in status.items() if k!="catalog"})
+        if status["state"]!="authentication_failed": status["state"]="stopped"
+        publish_status(status)
 
 def main():
     parser=argparse.ArgumentParser()

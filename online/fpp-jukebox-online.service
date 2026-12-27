@@ -1,0 +1,25 @@
+[Unit]
+Description=FPP Jukebox Online read-only controller
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/home/fpp/.fpp-jukebox-online/credentials.json
+
+[Service]
+Type=simple
+User=fpp
+Group=fpp
+Environment=HOME=/home/fpp
+WorkingDirectory=/home/fpp/media/plugins/fpp-jukebox/online
+ExecStart=/home/fpp/media/plugins/fpp-jukebox/online/.venv/bin/python /home/fpp/media/plugins/fpp-jukebox/online/controller.py run
+Restart=on-failure
+RestartSec=10
+RuntimeDirectory=fpp-jukebox-online
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
