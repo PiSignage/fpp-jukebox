@@ -167,6 +167,29 @@ def playback(config, status, songs, queue):
             "lockoutRemaining":max(0,min(3600,int(status.get("lockoutRemaining") or 0))),
             "mostPopular":next((s["id"] for s in songs if s.get("mostPopular")),None)}
 
+def artwork_signature(songs, root=None):
+    root = (root or Path.home() / "media" / "images").resolve()
+    result = []
+    for song in songs:
+        address = song.get("artwork")
+        stamp = None
+        if address:
+            try:
+                p = urlsplit(address)
+                prefix = "/api/file/images/"
+                decoded = unquote(p.path)
+                if p.scheme or p.netloc or p.query or p.fragment or not decoded.startswith(prefix) or "\\" in decoded or any(part in (".","..") for part in decoded.split("/")):
+                    raise ValueError("Invalid artwork path")
+                file = (root / decoded[len(prefix):]).resolve()
+                if not file.is_relative_to(root):
+                    raise ValueError("Invalid artwork path")
+                st = file.stat()
+                stamp = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        result.append((song["id"], address, stamp))
+    return result
+
 def artwork_bytes(path):
     # Only local artwork URLs under the FPP images directory are accepted.
     p = urlsplit(path)
@@ -287,19 +310,19 @@ async def run():
                     await asyncio.to_thread(cloud.call,"PUT","/configuration",payload)
                     previous=payload
                 catalog=[{"sequence":s["id"],"title":s["title"] or s["id"]} for s in songs]
-                artwork_signature=[(song["id"],song.get("artwork")) for song in songs]
-                if manual or status.get("catalog")!=catalog or artwork_signature!=last_artwork or time.monotonic()-last_catalog>=300:
+                artwork_state=await asyncio.to_thread(artwork_signature,songs)
+                if manual or status.get("catalog")!=catalog or artwork_state!=last_artwork or time.monotonic()-last_catalog>=300:
                     result=await asyncio.to_thread(cloud.call,"PUT","/songs",{"songs":catalog})
                     status["catalog"]=catalog
                     last_catalog=time.monotonic()
                     status["song_count"]=len(catalog)
-                    last_artwork=artwork_signature
+                    last_artwork=artwork_state
                     await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue))
                     def progress(done,total):
                         status.update(sync_phase="artwork",sync_done=done,sync_total=total)
                         publish_status(status)
                     status["artwork_errors"]=await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {},progress)
-                    status["sync_phase"]="complete"
+                    status["sync_phase"]="complete" if not status["artwork_errors"] else "errors"
                     current=await asyncio.to_thread(local,"/status")
                     queue=(await asyncio.to_thread(local,"/queue"))["queue"]
                 state=playback(config,current,songs,queue)
