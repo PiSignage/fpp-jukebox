@@ -127,7 +127,7 @@ fi
 
 # Prepare dependencies without enabling online access or changing credentials.
 # Fresh installations remain local-only until explicitly provisioned.
-if [[ ! -x "${PLUGIN_PATH}/online/.venv/bin/python" ]]; then
+if ! runuser -u fpp -- "${PLUGIN_PATH}/online/.venv/bin/python" -c "import websockets, PIL" >/dev/null 2>&1; then
     log "Preparing optional online dependencies..."
     if ! bash "${PLUGIN_PATH}/online/prepare-dependencies.sh"; then
         log "Online dependency preparation failed; local jukebox remains installed."

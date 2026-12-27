@@ -9,7 +9,7 @@ $online = jukeboxOnlineStatusView();
 $escape = static function ($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); };
 $state = $online['state'] ?? 'inactive';
 $connected = $state === 'synced' && ($online['websocket'] ?? '') === 'subscribed';
-$label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Disabled','inactive'=>'Not connected','connecting'=>'Connecting','recovering'=>'Reconnecting','error'=>'Connection error','authentication_failed'=>'Pairing required'][$state] ?? 'Not connected');
+$label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Disabled','inactive'=>'Setup required','unpaired'=>'Not paired','connecting'=>'Connecting','recovering'=>'Reconnecting','error'=>'Connection error','authentication_failed'=>'Pairing required'][$state] ?? 'Not connected');
 ?>
 <style>
 .jbo-wrap{max-width:760px;margin:20px auto;color:inherit}
@@ -28,6 +28,7 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 .jbo-table{width:100%;border-collapse:collapse}
 .jbo-table th,.jbo-table td{text-align:left;padding:9px;border-bottom:1px solid #9994}
 .jbo-card progress{width:100%}
+.jbo-actions button[hidden]{display:none!important}
 </style>
 <div class="jbo-wrap">
 <section class="jbo-card">
@@ -38,10 +39,21 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <p><a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">jukebox-online.fpp-zettle.co.uk</a></p>
 <?php if ($result !== null): ?><p role="status"><?= $escape($result['message']) ?></p><?php endif; ?>
 <form method="post" autocomplete="off">
-<label class="jbo-field">Pairing code<input type="text" name="online_code" maxlength="16" placeholder="Enter your 16-character pairing code" autocomplete="off" spellcheck="false"></label>
+<div id="jbo-guidance" data-state="<?= $escape($state) ?>">
+<?php if ($state === 'inactive'): ?><p>Online manager unavailable. Complete the optional setup using the installation instructions.</p><?php elseif ($state === 'unpaired' || $state === 'authentication_failed'): ?><p>Generate a pairing code on the website to connect this controller.</p><?php elseif ($state === 'disabled'): ?><p>Online access is disabled. Enable to resume the existing pairing.</p><?php else: ?><p>Manage your existing connection below. Re-pair only if you intend to replace it.</p><?php endif; ?>
+</div>
 <label class="jbo-field">Administration key<input type="password" name="online_key" required minlength="20" maxlength="256" autocomplete="off"></label>
+<div id="jbo-quick-actions" class="jbo-actions">
+<button type="submit" name="online_action" value="enable" <?= $state === 'disabled' ? '' : 'hidden' ?>>Enable</button>
+<button type="submit" name="online_action" value="sync" <?= $state === 'synced' ? '' : 'hidden' ?>>Sync Now</button>
+<button type="submit" name="online_action" value="disable" <?= in_array($state,['synced','connecting','recovering','error'],true) ? '' : 'hidden' ?>>Disconnect</button>
+</div>
+<details id="jbo-pairing" <?= in_array($state,['unpaired','authentication_failed'],true) ? 'open' : '' ?>><summary>Pair or replace controller</summary>
+<label class="jbo-field">Pairing code<input type="text" name="online_code" maxlength="16" placeholder="Enter your 16-character pairing code" autocomplete="off" spellcheck="false"></label>
 <button class="jbo-primary" name="online_action" value="pair-production" onclick="return confirm('Connect to the production website? A successful pairing replaces the existing local pairing.')">Connect to Jukebox Online</button>
 <p class="jbo-muted">Don't have a pairing code? Create a show on the Jukebox Online website.</p>
+<button name="online_action" value="pair">Pair with configured website</button>
+</details>
 <hr class="jbo-rule">
 <p>Your local jukebox will continue working without an internet connection.</p>
 <details><summary>Connection management</summary>
@@ -52,7 +64,6 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <button name="online_action" value="sync">Sync Now</button>
 <button name="online_action" value="forget" onclick="return confirm('Revoke this controller on the website first. Remove local credentials?')">Forget pairing</button>
 </div>
-<button name="online_action" value="pair">Pair with configured website</button>
 <p class="jbo-muted">For existing development installations only: pairing with the configured website retains its existing origin. Never use production credentials over HTTP/WS. Use a trusted HTTPS administration connection.</p>
 </details>
 </form>
@@ -76,7 +87,7 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
  try {
   const response=await fetch(location.href,{cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(response.ok){const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-   for(const id of ['jbo-status','online-status-table','online-sync-progress']){const next=doc.getElementById(id),current=document.getElementById(id);if(next&&current)current.replaceChildren(...Array.from(next.childNodes));}}
+   for(const id of ['jbo-status','jbo-guidance','jbo-quick-actions','online-status-table','online-sync-progress']){const next=doc.getElementById(id),current=document.getElementById(id);if(next&&current)current.replaceChildren(...Array.from(next.childNodes));}}
  }catch(e){}finally{setTimeout(refreshOnlineStatus,2000);}
 })();
 </script>
