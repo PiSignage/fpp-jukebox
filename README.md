@@ -63,6 +63,10 @@ Composer, PHPUnit and Node.js are development-only tools. They are not needed by
 
 After installation, open the plugin configuration page from the FPP Plugin Manager.
 
+## Optional Jukebox Online
+
+Share a public mobile song-selection page with visitors using [Jukebox Online](https://jukebox-online.fpp-zettle.co.uk). Pair using a single-use website code; local playback does not depend on the online service. See the [setup and troubleshooting guide](online/PRODUCTION.md).
+
 ## Guest Interface
 
 The guest interface is provided by the plugin and communicates with the plugin API.

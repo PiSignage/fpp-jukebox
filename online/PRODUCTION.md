@@ -1,27 +1,43 @@
-# Optional production setup
+# Jukebox Online production guide
 
-Production origin: https://jukebox-online.fpp-zettle.co.uk.
+Jukebox Online is optional. Local touchscreen playback does not require an account or internet connection.
 
-## First installation
-The normal plugin installer prepares Python dependencies and installs an idle manager. Open Jukebox Online in FPP and enter a website pairing code. No separate administration key or SSH command is needed. If automatic setup fails, rerun sudo bash /home/fpp/media/plugins/fpp-jukebox/online/setup-production.sh.
+## Getting started
 
-The manager uses an internal credential outside the web root. PHP derives a separate CSRF token from it; the internal credential is never rendered. FPP administration access is the trust boundary. Enable FPP password protection and use trusted HTTPS administration; without password protection any network user able to access the administration page can manage online pairing. Other local PHP code running as www-data can access the internal credential. This is not isolation from other plugins.
+1. Install or update FPP Jukebox through FPP Plugin Manager using a release that includes Online support.
+2. Configure enabled songs, artwork, availability and queue settings in FPP.
+3. Register at https://jukebox-online.fpp-zettle.co.uk and create a show.
+4. Open the show's Controller page and generate a single-use pairing code (valid for ten minutes).
+5. Open Jukebox Online in FPP, enter the code and connect. No separate administration key is required.
+6. Wait for Connected, WebSocket subscription and song synchronisation. Open the visitor URL or scan its QR code and request a song.
 
-## Upgrade and reinstall
-Existing provisioning and credentials are retained. An ordinary upgrade refreshes the installed manager. Reinstall restores the manager if private provisioning remains; after a successful uninstall the controller remains disabled until explicitly enabled. If setup was interrupted, rerun the setup command. It does not overwrite existing provisioning.
+Pairing replaces the previous controller for that show. Keep codes private. FPP remains authoritative for availability, playback and the queue.
 
-## Removal
-Disable online access first. Uninstall stops and removes the optional systemd units and retains private credentials and the replay journal. Revoke the controller on the website if permanently retiring it. Forget pairing in FPP before uninstall if local credentials should be removed. Do not manually delete private state as part of a routine upgrade.
+## Connection management
 
-## Lifecycle verification (spare test FPP only)
-- Fresh installation: local playback works, no controller paired, no manager provisioned.
-- Explicit setup: key requested, manager installed, pairing succeeds.
-- Upgrade: existing credentials retained, local and remote playback work.
-- Disable and reboot: remote playback stays disabled.
-- Uninstall: socket and service absent, private state retained.
-- Reinstall: manager restored, remote playback remains disabled until enabled.
-- Enable: existing valid pairing reconnects.
-- Website unavailable: local playback works; reconnect after service recovery.
-- Revocation: remote access stops and requires a new pairing.
+- Sync Now requests a fresh catalogue and state sync.
+- Disconnect disables the online connection without forgetting pairing.
+- Enable reconnects using retained credentials.
+- Restart restarts the controller when enabled.
+- Forget pairing removes local pairing; revoke the controller on the website when retiring it.
 
-Do not perform destructive tests on the live display.
+## Troubleshooting
+
+If setup is unavailable, rerun the plugin installer. Advanced recovery on FPP: sudo bash /home/fpp/media/plugins/fpp-jukebox/online/setup-production.sh.
+If offline, check internet access, DNS, system clock and HTTPS/WSS connectivity. No inbound port forwarding is needed. If authentication fails, generate a new code. If artwork fails, check the configured local image and use Sync Now.
+Local playback remains available during an internet outage, subject to FPP settings. Expired remote requests are not intended to replay.
+
+## Security and privacy
+
+Enable FPP password protection and restrict administration to a trusted network. Use HTTPS where available. Do not expose FPP administration or its local API directly to the internet.
+The manager uses an internal credential outside the web root; PHP derives a separate CSRF token. Local processes with access to the credential (including other plugins running as fpp) are trusted. This is not isolation between plugins.
+Online sends enabled song metadata, artwork, relevant configuration, playback and queue state to the website. Visitor links are public; do not include private information in titles, images or donation links. Sequence files are not uploaded by the online controller.
+
+## Upgrade, uninstall and reinstall
+
+Upgrades retain existing configuration and pairing. Uninstall stops and removes the manager and socket while retaining private state, credentials and the replay journal. Reinstall restores the manager; explicitly Enable to reconnect. Revoke on the website and forget locally before permanently retiring a controller.
+Keep backups private. Do not delete private state during routine upgrades.
+
+## Release verification
+
+On a test FPP: verify clean-state installation, Not paired with idle manager, code-only pairing, sync, local and remote requests, CSRF rejection, native password protection, outage recovery, revocation, uninstall and reinstall. Check that both lifecycle hooks are executable and that Donate remains unaffected. Do not perform destructive tests on the live display.

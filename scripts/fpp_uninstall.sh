@@ -11,11 +11,14 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
 }
 
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then log "Jukebox uninstall failed (exit $rc)"; fi' EXIT
 log "=== Jukebox uninstall started ==="
 
 # Stop optional services before removing plugin files; retain private settings.
 if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service || -f /etc/systemd/system/fpp-jukebox-online-manager.socket || -f /etc/systemd/system/fpp-jukebox-online.service ]]; then
+    log "Stopping and removing online manager and socket..."
     bash /home/fpp/media/plugins/fpp-jukebox/online/remove-manager.sh
+    log "Online manager and socket removed; private pairing retained."
 fi
 
 JUKEBOX_IMG_PLACEHOLDER="/home/fpp/media/images/placeholder.jpg"
