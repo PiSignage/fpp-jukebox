@@ -1,0 +1,106 @@
+"""Unprivileged management service. Explicit administrator key required."""
+import hashlib
+import hmac
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import getpass
+from pathlib import Path
+import controller as c
+
+def authorize(key, settings):
+    return isinstance(key,str) and len(key)<=256 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(),settings.get("key_hash",""))
+
+def provision():
+    origin=c.url(input("Trusted HTTPS website origin: ").strip())
+    key=getpass.getpass("New administration key (at least 20 characters): ")
+    if len(key)<20 or len(key)>256: raise ValueError("Invalid key length")
+    c.save("manager.json",{"origin":origin,"key_hash":hashlib.sha256(key.encode()).hexdigest()})
+
+class Manager:
+    def __init__(self):
+        self.settings=c.load("manager.json")
+        self.child=None
+        self.enabled=False
+        try: self.enabled=c.load("enabled.json").get("enabled") is True
+        except FileNotFoundError: pass
+    def stop(self):
+        if self.child and self.child.poll() is None:
+            self.child.terminate()
+            try: self.child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait()
+        self.child=None
+    def set_enabled(self,value):
+        c.save("enabled.json",{"enabled":value})
+        self.enabled=value
+    def start(self):
+        if self.enabled and self.child is None and (c.STATE/"credentials.json").is_file():
+            self.child=subprocess.Popen([sys.executable,str(Path(c.__file__).resolve()),"run"])
+    def handle(self,data):
+        if not isinstance(data,dict) or not authorize(data.get("key"),self.settings):
+            return {"ok":False,"message":"Administration authentication failed."}
+        action=data.get("action")
+        if action=="pair":
+            code=data.get("code","")
+            if not isinstance(code,str) or not re.fullmatch("[a-fA-F0-9]{16}",code):
+                return {"ok":False,"message":"Invalid pairing code."}
+            self.set_enabled(False)
+            self.stop()
+            origin=self.settings["origin"]
+            result=c.request(origin+"/api/v1/controller/pair","POST",{"code":code})
+            c.save("credentials.json",{"url":origin,"token":result["token"],"controller_id":result["controller_id"]})
+        elif action=="enable":
+            if not (c.STATE/"credentials.json").is_file(): return {"ok":False,"message":"Pair first."}
+            self.set_enabled(True)
+            self.start()
+        elif action=="disable":
+            self.set_enabled(False)
+            self.stop()
+        elif action=="restart":
+            if not self.enabled: return {"ok":False,"message":"Enable first."}
+            self.stop()
+            self.start()
+        elif action=="forget":
+            self.set_enabled(False)
+            self.stop()
+            (c.STATE/"credentials.json").unlink(missing_ok=True)
+        else: return {"ok":False,"message":"Unknown action."}
+        return {"ok":True,"message":"Action completed."}
+    def status(self):
+        if self.child and self.child.poll() is not None:
+            # Do not endlessly restart revoked credentials.
+            self.child=None
+            self.set_enabled(False)
+        if not self.enabled:
+            c.publish_status({"state":"disabled","websocket":"disconnected"})
+        self.start()
+    def run(self):
+        listener=socket.socket(fileno=3)
+        listener.settimeout(1)
+        try:
+            while True:
+                self.status()
+                try: conn,_=listener.accept()
+                except TimeoutError: continue
+                with conn:
+                    conn.settimeout(2)
+                    try:
+                        with conn.makefile("rb") as stream:
+                            raw=stream.readline(4097)
+                        if len(raw)>4096: raise ValueError("Request too large")
+                        result=self.handle(json.loads(raw))
+                    except Exception:
+                        result={"ok":False,"message":"Action failed. Check configuration and pairing code."}
+                    try: conn.sendall(json.dumps(result).encode()+b"\n")
+                    except OSError: pass
+        finally: self.stop()
+
+if __name__=="__main__":
+    if sys.argv[1:]==["provision"]: provision()
+    else: Manager().run()

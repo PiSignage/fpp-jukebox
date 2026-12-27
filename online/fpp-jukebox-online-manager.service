@@ -1,0 +1,19 @@
+[Unit]
+Description=FPP Jukebox Online unprivileged manager
+Requires=fpp-jukebox-online-manager.socket
+After=network-online.target
+[Service]
+User=fpp
+Group=fpp
+Environment=HOME=/home/fpp
+ExecStart=/home/fpp/media/plugins/fpp-jukebox/online/.venv/bin/python /home/fpp/media/plugins/fpp-jukebox/online/manager.py
+RuntimeDirectory=fpp-jukebox-online
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

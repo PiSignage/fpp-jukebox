@@ -1,0 +1,10 @@
+[Unit]
+Description=FPP Jukebox Online administration socket
+[Socket]
+ListenStream=/run/fpp-jukebox-online-admin.sock
+SocketUser=fpp
+SocketGroup=www-data
+SocketMode=0660
+RemoveOnStop=true
+[Install]
+WantedBy=sockets.target
