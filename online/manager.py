@@ -28,6 +28,8 @@ class Manager:
         self.settings=c.load("manager.json")
         self.child=None
         self.enabled=False
+        self.retry_at=0
+        self.failures=0
         try: self.enabled=c.load("enabled.json").get("enabled") is True
         except FileNotFoundError: pass
     def stop(self):
@@ -42,7 +44,7 @@ class Manager:
         c.save("enabled.json",{"enabled":value})
         self.enabled=value
     def start(self):
-        if self.enabled and self.child is None and (c.STATE/"credentials.json").is_file():
+        if self.enabled and time.monotonic()>=self.retry_at and self.child is None and (c.STATE/"credentials.json").is_file():
             self.child=subprocess.Popen([sys.executable,str(Path(c.__file__).resolve()),"run"])
     def handle(self,data):
         if not isinstance(data,dict) or not authorize(data.get("key"),self.settings):
@@ -60,6 +62,8 @@ class Manager:
             c.save("credentials.json",{"url":origin,"development":development,"token":result["token"],"controller_id":result["controller_id"]})
         elif action=="enable":
             if not (c.STATE/"credentials.json").is_file(): return {"ok":False,"message":"Pair first."}
+            self.retry_at=0
+            self.failures=0
             self.set_enabled(True)
             self.start()
         elif action=="disable":
@@ -82,9 +86,15 @@ class Manager:
         return {"ok":True,"message":"Action completed."}
     def status(self):
         if self.child and self.child.poll() is not None:
-            # Do not endlessly restart revoked credentials.
+            code=self.child.returncode
             self.child=None
-            self.set_enabled(False)
+            if code==3:
+                self.set_enabled(False)
+            else:
+                self.failures+=1
+                delay=min(60,2**min(self.failures,6))
+                self.retry_at=time.monotonic()+delay
+                c.publish_status({"state":"recovering","websocket":"disconnected","error":"Controller exited; retry scheduled"})
         if not self.enabled:
             c.publish_status({"state":"disabled","websocket":"disconnected"})
         self.start()

@@ -350,6 +350,8 @@ async def run():
         await asyncio.gather(task,worker,queue_task,return_exceptions=True)
         if status["state"]!="authentication_failed": status["state"]="stopped"
         publish_status(status)
+    if status["state"]=="authentication_failed":
+        raise SystemExit(3)
 
 def main():
     parser=argparse.ArgumentParser()

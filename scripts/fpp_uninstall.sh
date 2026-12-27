@@ -13,6 +13,11 @@ log() {
 
 log "=== Jukebox uninstall started ==="
 
+# Stop optional services before removing plugin files; retain private settings.
+if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service || -f /etc/systemd/system/fpp-jukebox-online.service ]]; then
+    bash /home/fpp/media/plugins/fpp-jukebox/online/remove-manager.sh
+fi
+
 JUKEBOX_IMG_PLACEHOLDER="/home/fpp/media/images/placeholder.jpg"
 
 if [[ -f "$JUKEBOX_IMG_PLACEHOLDER" ]]; then

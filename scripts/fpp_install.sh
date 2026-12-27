@@ -125,6 +125,14 @@ else
     log "=== Jukebox Place holder image found ==="
 fi
 
+# Only refresh an explicitly installed online integration. No network installs.
+if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service ]]; then
+    log "Refreshing existing online manager..."
+    if ! bash "${PLUGIN_PATH}/online/refresh-manager.sh"; then
+        log "Online manager refresh failed; local jukebox remains installed."
+    fi
+fi
+
 log "=== Jukebox install complete ==="
 
 exit 0
