@@ -30,3 +30,22 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual((result["current"],result["elapsed"],result["duration"],result["queue"],result["mostPopular"]),("a.fseq",12,30,["a.fseq"],"a.fseq"))
     def test_video_exact(self):
         self.assertIsNone(playback({"contentType":"video"},{"playing":True,"contentFilename":"a"},[{"id":"a.fseq"}],[])["current"])
+
+    def test_atomic_private_save_ignores_old_temporary_symlink(self):
+        import controller
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "state"
+            state.mkdir()
+            target = root / "untouched"
+            target.write_text("original")
+            (state / "credentials.json.tmp").symlink_to(target)
+            with patch.object(controller, "STATE", state):
+                controller.save("credentials.json", {"token":"test"})
+                self.assertEqual(controller.load("credentials.json"), {"token":"test"})
+            self.assertEqual(target.read_text(), "original")
+            self.assertEqual((state / "credentials.json").stat().st_mode & 0o777, 0o600)
+            self.assertEqual(state.stat().st_mode & 0o777, 0o700)

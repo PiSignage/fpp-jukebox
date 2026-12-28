@@ -83,9 +83,11 @@ class Manager:
             development=not production and self.settings.get("development") is True
             origin=c.url(PRODUCTION_ORIGIN if production else self.settings["origin"], development)
             result=c.request(origin+"/api/v1/controller/pair","POST",{"code":code})
+            credentials = {"url":origin,"development":development,"token":result["token"],"controller_id":result["controller_id"]}
+            c.Cloud(credentials)
             self.set_enabled(False)
             self.stop()
-            c.save("credentials.json",{"url":origin,"development":development,"token":result["token"],"controller_id":result["controller_id"]})
+            c.save("credentials.json",credentials)
             if production:
                 self.settings=dict(self.settings,origin=PRODUCTION_ORIGIN,development=False,production_setup=True)
                 c.save("manager.json",self.settings)

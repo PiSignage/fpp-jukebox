@@ -69,13 +69,16 @@ def websocket_target(origin, ws, development=False):
 def save(name, data):
     STATE.mkdir(mode=0o700, exist_ok=True)
     os.chmod(STATE, 0o700)
-    tmp = STATE / (name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as stream:
-        json.dump(data, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(tmp, STATE / name)
+    fd, filename = tempfile.mkstemp(prefix="."+name+".", dir=STATE)
+    tmp = Path(filename)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(data, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, STATE / name)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def safe_error(exc):
     # Never log response bodies, URLs, headers or credentials.
@@ -373,7 +376,9 @@ def main():
         if args.development: print("WARNING: Test credentials only; HTTP/WS traffic is unencrypted.")
         code=getpass.getpass("Pairing code: ").strip()
         result=request(origin+"/api/v1/controller/pair","POST",{"code":code})
-        save("credentials.json",{"url":origin,"development":args.development,"token":result["token"],"controller_id":result["controller_id"]})
+        credentials = {"url":origin,"development":args.development,"token":result["token"],"controller_id":result["controller_id"]}
+        Cloud(credentials)
+        save("credentials.json",credentials)
         print("Paired.")
     elif args.command=="run":
         STATE.mkdir(mode=0o700,exist_ok=True)
