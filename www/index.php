@@ -1,3 +1,11 @@
+<?php
+require_once __DIR__ . '/../config/assets.php';
+// A fresh page response must discover new hashes even when this PHP file
+// has not changed. CSS and JS remain independently cacheable.
+if (!headers_sent()) {
+    header('Cache-Control: no-store, private');
+}
+?>
 <!DOCTYPE html>
 
 <html lang="en">
@@ -14,7 +22,7 @@
 
     <link
         rel="stylesheet"
-        href="/plugin.php?plugin=fpp-jukebox&file=www/css/jukebox.css&nopage=1&v=<?= filemtime(__DIR__ . '/js/jukebox.js') ?>">
+        href="<?= htmlspecialchars(jukeboxAssetUrl('www/css/jukebox.css'), ENT_QUOTES, 'UTF-8') ?>">
 
     <style>
         .selection-status {
@@ -471,9 +479,9 @@
         </div>
     </div>
 
-    <script src="/plugin.php?plugin=fpp-jukebox&file=www/js/qrcode.min.js&nopage=1"></script>
+    <script src="<?= htmlspecialchars(jukeboxAssetUrl('www/js/qrcode.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
     <script
-        src="/plugin.php?plugin=fpp-jukebox&file=www/js/jukebox.js&nopage=1&v=<?= filemtime(__DIR__ . '/js/jukebox.js') ?>"></script>
+        src="<?= htmlspecialchars(jukeboxAssetUrl('www/js/jukebox.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 
 </body>
 

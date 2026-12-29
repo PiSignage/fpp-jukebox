@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/config/assets.php'; ?>
 <style>
     #adminUpNext div:last-child {
         border-bottom: none !important;
@@ -315,7 +316,7 @@
 
 </div>
 
-<script src="/plugin.php?plugin=fpp-jukebox&file=js/vendor/chart.umd.min.js&nopage=1"></script>
+<script src="<?= htmlspecialchars(jukeboxAssetUrl('js/vendor/chart.umd.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 <script>
     const API_BASE = '/api/plugin/fpp-jukebox';
     document.addEventListener(

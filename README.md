@@ -535,6 +535,15 @@ POST /statistics/reset
 
 Returns or resets jukebox play statistics, including daily history, period totals, and per-song period counts.
 
+## Frontend asset caching
+
+CSS and JavaScript use independent SHA-256 content versions in the FPP
+`plugin.php` asset URLs. On the next page load after an update, changed files
+have new URLs and unchanged files can use their existing browser cache. The
+touchscreen HTML is not stored, so a reload can discover the new versions.
+No browser cache purge or plugin reinstall is needed just for an asset
+change; an already open touchscreen still needs a reload.
+
 ## Privacy and security
 
 Local use requires no account, analytics service or internet connection. The
