@@ -1598,11 +1598,11 @@ function jukeboxAtomicWriteJson($path, $value)
     return jukeboxAtomicWriteContents($path, $encoded);
 }
 
-/** FPP settings preserve the whole structured configuration under one key. */
+/** Save the complete Jukebox configuration as standalone JSON. */
 function jukeboxSaveConfig($path, array $config)
 {
-    $encoded = json_encode((object)$config, JSON_UNESCAPED_SLASHES);
-    return $encoded !== false && jukeboxAtomicWriteContents($path, "jukeboxConfig = " . $encoded . "\n");
+    $encoded = json_encode((object)$config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    return $encoded !== false && jukeboxAtomicWriteContents($path, $encoded . "\n");
 }
 
 function jukeboxAtomicWriteContents($path, $encoded)
@@ -1663,6 +1663,13 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
     }
 
     try {
+        // Do not create competing settings if the updated source was loaded
+        // before the migration hook (or if the hook found a conflict).
+        $legacy = jukeboxLegacyConfigFile($configFile);
+        if ($legacy !== null && (file_exists($legacy) || is_link($legacy))) {
+            return ['success' => false, 'httpCode' => 503,
+                'message' => 'Run the Jukebox installer to migrate existing settings before saving.'];
+        }
         $oldConfig = jukeboxReadConfig($configFile);
         $queueEnabled = !empty($newConfig['queueEnabled']);
         $effectiveConfig = jukeboxMergeConfig($newConfig);

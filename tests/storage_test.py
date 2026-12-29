@@ -35,7 +35,7 @@ class StorageTests(unittest.TestCase):
         storage.uninstall(self.media, self.cfg, self.ram, self.legacy, self.lock, reinstall)
 
     def settings(self):
-        return json.loads((self.cfg / "plugin.fpp-jukebox").read_text().split("=", 1)[1])
+        return json.loads((self.cfg / "plugin.fpp-jukebox.json").read_text())
 
     def seed_legacy(self):
         (self.cfg / "plugin.fpp-jukebox.json").write_text(json.dumps({
@@ -83,7 +83,7 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(any((self.cfg / name).exists() for name in storage.OLD_CONFIG_FILES))
         self.assertEqual(stat.S_IMODE(self.data.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((self.data / "online").stat().st_mode), 0o700)
-        for path in (self.cfg / "plugin.fpp-jukebox", self.data / "stats.json",
+        for path in (self.cfg / "plugin.fpp-jukebox.json", self.data / "stats.json",
                      self.data / "online/credentials.json", self.data / "online/requests.sqlite3",
                      self.ram / "lockout.json"):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, str(path))
@@ -92,7 +92,10 @@ class StorageTests(unittest.TestCase):
         self.seed_legacy()
         self.migrate()
         (self.data / "stats.json").write_text('{"totalPlays":99}')
-        (self.cfg / "plugin.fpp-jukebox.json").write_text('{"title":"stale"}')
+        stale = self.media / "config"
+        stale.mkdir()
+        (stale / "plugin.fpp-jukebox.json").write_text('{"title":"stale"}')
+        (stale / "plugin.fpp-jukebox-stats.json").write_text('{"totalPlays":1}')
         (self.ram / "lockout.json").unlink()
         # RAM reset does not restore old lockout or lose durable queue.
         self.migrate()
@@ -119,9 +122,95 @@ class StorageTests(unittest.TestCase):
         new.write_text('jukeboxConfig = {"title":"new"}\n')
         with self.assertRaises(RuntimeError):
             self.migrate()
-        self.assertEqual(self.settings()["title"], "new")
+        self.assertEqual(self.settings()["title"], 'Light "Show" ☃')
+        self.assertEqual(new.read_text(), 'jukeboxConfig = {"title":"new"}\n')
         self.assertTrue((self.cfg / "plugin.fpp-jukebox.json").exists())
         self.assertFalse((self.data / "storage-v2.ready").exists())
+
+    def test_converts_gc2c_settings_on_already_migrated_installation(self):
+        self.seed_legacy()
+        self.migrate()
+        target = self.cfg / "plugin.fpp-jukebox.json"
+        native = self.cfg / "plugin.fpp-jukebox"
+        original = target.read_bytes()
+        native.write_bytes(b"jukeboxConfig = " + original.strip() + b"\n")
+        target.unlink()
+        saved_files = {
+            path: path.read_bytes()
+            for path in (self.data / "stats.json", self.data / "queue.json",
+                         self.data / "advance.json", self.ram / "lockout.json",
+                         self.data / "online/credentials.json", self.data / "online/requests.sqlite3",
+                         self.data / "online/enabled.json", self.data / "storage-v2.ready")
+        }
+        self.migrate()
+        self.assertEqual(target.read_bytes(), original.strip() + b"\n")
+        self.assertFalse(native.exists())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        for path, content in saved_files.items():
+            self.assertEqual(path.read_bytes(), content)
+        self.migrate()
+        self.assertEqual(target.read_bytes(), original.strip() + b"\n")
+
+    def test_native_settings_without_storage_marker_are_converted(self):
+        native = self.cfg / "plugin.fpp-jukebox"
+        native.write_text('jukeboxConfig = "{"title":"Quoted","future":9007199254740993}"\n')
+        self.migrate()
+        self.assertEqual(self.settings(), {"title": "Quoted", "future": 9007199254740993})
+        self.assertFalse(native.exists())
+
+    def test_identical_interrupted_config_conversion_can_resume(self):
+        self.migrate()
+        target = self.cfg / "plugin.fpp-jukebox.json"
+        original = target.read_bytes()
+        native = self.cfg / "plugin.fpp-jukebox"
+        native.write_bytes(b"jukeboxConfig = " + original)
+        self.migrate()
+        self.assertFalse(native.exists())
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_equivalent_config_with_different_formatting_is_safe_to_resume(self):
+        self.seed_legacy()
+        self.migrate()
+        target = self.cfg / "plugin.fpp-jukebox.json"
+        original = target.read_bytes()
+        native = self.cfg / "plugin.fpp-jukebox"
+        native.write_text("jukeboxConfig = " + json.dumps(self.settings(), sort_keys=True, indent=2))
+        self.migrate()
+        self.assertFalse(native.exists())
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_conflicting_settings_on_migrated_installation_are_both_retained(self):
+        self.migrate()
+        target = self.cfg / "plugin.fpp-jukebox.json"
+        original = target.read_bytes()
+        native = self.cfg / "plugin.fpp-jukebox"
+        previous = b'jukeboxConfig = {"title":"Conflict"}\n'
+        native.write_bytes(previous)
+        with self.assertRaises(RuntimeError):
+            self.migrate()
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(native.read_bytes(), previous)
+
+    def test_invalid_native_settings_are_not_replaced_with_defaults(self):
+        self.migrate()
+        target = self.cfg / "plugin.fpp-jukebox.json"
+        target.unlink()
+        native = self.cfg / "plugin.fpp-jukebox"
+        previous = b'jukeboxConfig = {"title":'
+        native.write_bytes(previous)
+        with self.assertRaises(ValueError):
+            self.migrate()
+        self.assertFalse(target.exists())
+        self.assertEqual(native.read_bytes(), previous)
+
+    def test_existing_plain_json_format_is_unchanged(self):
+        target = self.cfg / "plugin.fpp-jukebox.json"
+        original = b'  { "title": "Keep formatting" }  '
+        target.write_bytes(original)
+        self.migrate()
+        self.assertEqual(target.read_bytes(), original)
+        self.migrate()
+        self.assertEqual(target.read_bytes(), original)
 
     def test_conflicting_online_identity_is_never_merged(self):
         self.seed_legacy()
@@ -184,11 +273,13 @@ class StorageTests(unittest.TestCase):
         self.assertTrue((self.data / "queue.json").exists())
         self.migrate()
         self.assertEqual(json.loads((self.data / "online/enabled.json").read_text()), {"enabled": True})
+        (self.cfg / "plugin.fpp-jukebox").write_text('jukeboxConfig = {}\n')
         self.uninstall()
         self.uninstall()
         self.assertFalse(self.data.exists())
         self.assertFalse(self.ram.exists())
         self.assertFalse((self.cfg / "plugin.fpp-jukebox").exists())
+        self.assertFalse((self.cfg / "plugin.fpp-jukebox.json").exists())
         self.assertEqual((other / "keep").read_text(), "untouched")
         self.assertEqual((self.cfg / "plugin.other").read_text(), "untouched")
         self.assertEqual((images / "placeholder.jpg").read_text(), "untouched")

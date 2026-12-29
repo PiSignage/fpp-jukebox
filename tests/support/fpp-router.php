@@ -37,7 +37,7 @@ if (isset($expected['clock'])) {
 
 // Simulate an admin saving settings while an FPP call is in flight.
 if (isset($expected['config'])) {
-    file_put_contents($root . '/relocated-config/plugin.fpp-jukebox',
+    file_put_contents($root . '/relocated-config/plugin.fpp-jukebox.json',
         json_encode($expected['config'], JSON_THROW_ON_ERROR), LOCK_EX);
 }
 

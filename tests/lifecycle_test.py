@@ -1,5 +1,6 @@
 """Exercise lifecycle hooks in a sandbox without touching host systemd or /etc."""
 import os
+import json
 from pathlib import Path
 import shutil
 import shlex
@@ -38,7 +39,7 @@ class LifecycleTests(unittest.TestCase):
         (self.home / "manager.json").write_text("{}")
         (self.home / "enabled.json").write_text('{"enabled":true}')
         (self.data / "storage-v2.ready").write_text("2\n")
-        (self.config / "plugin.fpp-jukebox").write_text('jukeboxConfig = {"title":"Jukebox"}\n')
+        (self.config / "plugin.fpp-jukebox.json").write_text('{"title":"Jukebox"}\n')
         self.fppdir = self.root / "fpp"
         (self.fppdir / "scripts").mkdir(parents=True)
         (self.fppdir / "scripts/common").write_text(
@@ -127,7 +128,7 @@ esac
 
     def test_full_installer_initialises_relocated_storage_before_online_setup(self):
         shutil.rmtree(self.data)
-        (self.config / "plugin.fpp-jukebox").unlink()
+        (self.config / "plugin.fpp-jukebox.json").unlink()
         bundled = self.root / "config"
         bundled.mkdir()
         shutil.copyfile(ROOT / "config/fpp-jukebox.json.example", bundled / "fpp-jukebox.json.example")
@@ -139,7 +140,9 @@ esac
         self.run_script("scripts/fpp_install.sh")
         self.assertTrue((self.data / "storage-v2.ready").exists())
         self.assertTrue((self.data / "stats.json").exists())
-        self.assertTrue((self.config / "plugin.fpp-jukebox").read_text().startswith("jukeboxConfig = "))
+        self.assertEqual(json.loads((self.config / "plugin.fpp-jukebox.json").read_text()),
+                         json.loads((bundled / "fpp-jukebox.json.example").read_text()))
+        self.assertFalse((self.config / "plugin.fpp-jukebox").exists())
         self.assertFalse((self.root / "old.lock").exists())
         logfile = self.logs / "plugin-fpp-jukebox.log"
         self.assertIn("Jukebox install complete", logfile.read_text())
@@ -147,6 +150,25 @@ esac
         self.assertIn("Jukebox install complete", logfile.read_text())
         self.assertIn("Jukebox uninstall complete", logfile.read_text())
         self.assertFalse((self.media / "logs").exists())
+
+    def test_full_installer_converts_gc2c_settings_on_upgrade(self):
+        (self.config / "plugin.fpp-jukebox.json").unlink()
+        native = self.config / "plugin.fpp-jukebox"
+        native.write_text('jukeboxConfig = {"title":"Retained","queueEnabled":true}\n')
+        (self.data / "stats.json").write_text('{"totalPlays":51}')
+        (self.data / "queue.json").write_text('[{"sequence":"song"}]')
+        (self.home / "credentials.json").write_text('{"token":"test-placeholder"}')
+        self.mock("chown", "exit 0")
+        (self.online / "setup-production.sh").write_text(
+            '#!/bin/bash\ntest -f '+shlex.quote(str(self.config / "plugin.fpp-jukebox.json"))+'\n')
+        self.run_script("scripts/fpp_install.sh")
+        self.assertFalse(native.exists())
+        self.assertEqual(json.loads((self.config / "plugin.fpp-jukebox.json").read_text()),
+                         {"title": "Retained", "queueEnabled": True})
+        self.assertEqual((self.data / "stats.json").read_text(), '{"totalPlays":51}')
+        self.assertEqual((self.data / "queue.json").read_text(), '[{"sequence":"song"}]')
+        self.assertEqual((self.home / "credentials.json").read_text(), '{"token":"test-placeholder"}')
+        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
 
     def test_fresh_install_only_starts_when_fpp_running(self):
         self.run_script("online/install-manager.sh", FPP_ACTIVE="0")
@@ -238,11 +260,11 @@ esac
     def test_reinstall_retains_enabled_state_but_ordinary_uninstall_removes_it(self):
         self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1")
         self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
-        self.assertTrue((self.config / "plugin.fpp-jukebox").exists())
+        self.assertTrue((self.config / "plugin.fpp-jukebox.json").exists())
         self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="0")
         self.assertFalse(self.data.exists())
         self.assertFalse(self.ram.exists())
-        self.assertFalse((self.config / "plugin.fpp-jukebox").exists())
+        self.assertFalse((self.config / "plugin.fpp-jukebox.json").exists())
         self.home.mkdir(parents=True)
         (self.home / "enabled.json").write_text('{"enabled":true}')
         self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="")

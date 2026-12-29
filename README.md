@@ -57,7 +57,7 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 
 Install the plugin through the FPP Plugin Manager.
 
-The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
+The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Jukebox settings are stored as a plain JSON object in `<configDirectory>/plugin.fpp-jukebox.json`. Updates convert the previous native key/value settings file automatically; back up the JSON file explicitly. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
 
 Composer, PHPUnit and Node.js are development-only tools. They are not needed by the plugin on FPP.
 

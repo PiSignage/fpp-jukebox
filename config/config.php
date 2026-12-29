@@ -120,7 +120,7 @@ function jukeboxConfigFile()
 {
     global $settings;
     return rtrim($settings['configDirectory'] ?? (jukeboxMediaDirectory() . '/config'), '/\\')
-        . '/plugin.fpp-jukebox';
+        . '/plugin.fpp-jukebox.json';
 }
 
 function jukeboxDataFile($name)
@@ -128,8 +128,20 @@ function jukeboxDataFile($name)
     return jukeboxMediaDirectory() . '/plugindata/fpp-jukebox/' . $name;
 }
 
+function jukeboxLegacyConfigFile($configFile)
+{
+    return basename($configFile) === 'plugin.fpp-jukebox.json'
+        ? dirname($configFile) . '/plugin.fpp-jukebox' : null;
+}
+
 function jukeboxReadConfig($configFile)
 {
+    // A checkout may be updated just before the installer runs. Read the
+    // previous settings, rather than briefly showing factory defaults.
+    $legacy = jukeboxLegacyConfigFile($configFile);
+    if (!is_file($configFile) && $legacy !== null && is_file($legacy)) {
+        $configFile = $legacy;
+    }
     if (!is_file($configFile)) {
         return jukeboxDefaultConfig();
     }
@@ -139,8 +151,8 @@ function jukeboxReadConfig($configFile)
         return jukeboxDefaultConfig();
     }
 
-    // FPP's plugin settings file stores a single compact JSON object. Accept
-    // legacy raw JSON as well, but all new saves use the standard key/value form.
+    // Read the temporary GC2C key/value format for backwards compatibility.
+    // All new saves are standalone JSON.
     if (preg_match('/^jukeboxConfig[ \t]*=[ \t]*(.+)$/m', $contents, $match)) {
         $contents = trim($match[1]);
         if (str_starts_with($contents, '"{') && str_ends_with($contents, '}"')) {

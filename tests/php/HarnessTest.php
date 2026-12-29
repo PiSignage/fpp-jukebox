@@ -92,7 +92,7 @@ final class HarnessTest extends TestCase
         self::assertSame([], $this->sandbox->requests());
     }
 
-    public function testAdminSaveWritesNativePluginSettingsAndPreservesStructuredValues(): void
+    public function testAdminSaveWritesPlainJsonSettingsAndPreservesStructuredValues(): void
     {
         $config = ['title' => "A \"quoted\" show\nTitle", 'enabled' => true,
             'queueEnabled' => false, 'qrcode' => ['url' => 'https://example.test/?key=a=b'],
@@ -101,9 +101,33 @@ final class HarnessTest extends TestCase
         self::assertSame(200, $response['status'], $this->sandbox->apiLog());
         self::assertTrue($response['body']['success']);
         $raw = $this->sandbox->readRawConfig();
-        self::assertStringStartsWith('jukeboxConfig = ', $raw);
-        self::assertSame($config, json_decode(substr($raw, strlen('jukeboxConfig = ')), true));
+        self::assertStringStartsWith('{', $raw);
+        self::assertSame($config, json_decode($raw, true, 512, JSON_THROW_ON_ERROR));
         self::assertSame($config['title'], $this->sandbox->request('config')['body']['config']['title']);
+    }
+
+    public function testLegacySettingsAreReadableButSaveWaitsForMigration(): void
+    {
+        $legacy = $this->sandbox->legacyConfigFile();
+        $native = 'jukeboxConfig = {"title":"Retained","queueEnabled":true}' . "\n";
+        file_put_contents($legacy, $native);
+        $this->sandbox->queue([['sequence' => 'Smoke-Test', 'title' => 'Smoke Test']]);
+        self::assertSame('Retained', $this->sandbox->request('config')['body']['config']['title']);
+        $response = $this->sandbox->request('admin/save', 'POST', ['title' => 'New', 'queueEnabled' => false]);
+        self::assertSame(503, $response['status'], $this->sandbox->apiLog());
+        self::assertFalse($response['body']['success']);
+        self::assertFileDoesNotExist($this->sandbox->configFile());
+        self::assertSame($native, file_get_contents($legacy));
+        self::assertSame(1, $this->sandbox->request('queue')['body']['queueLength']);
+
+        // Simulate the installer publishing the JSON destination and removing
+        // the previous filename. The next admin save can proceed normally.
+        $this->sandbox->rawConfig('{"title":"Retained","queueEnabled":true}');
+        unlink($legacy);
+        $response = $this->sandbox->request('admin/save', 'POST', ['title' => 'New', 'queueEnabled' => false]);
+        self::assertSame(200, $response['status'], $this->sandbox->apiLog());
+        self::assertSame('New', json_decode($this->sandbox->readRawConfig(), true, 512, JSON_THROW_ON_ERROR)['title']);
+        self::assertFileDoesNotExist($legacy);
     }
 
     public function testRamIsRecreatedWithoutDiscardingDurableQueueAfterReboot(): void

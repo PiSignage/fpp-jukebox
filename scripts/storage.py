@@ -11,12 +11,13 @@ import tempfile
 
 NAME = "fpp-jukebox"
 CONFIG_NAME = "plugin." + NAME
+SETTINGS_NAME = CONFIG_NAME + ".json"
 ONLINE_FILES = (
     "manager.json", "credentials.json", "enabled.json", "requests.sqlite3",
     "requests.sqlite3-journal", "requests.sqlite3-wal", "requests.sqlite3-shm",
 )
 OLD_CONFIG_FILES = (
-    CONFIG_NAME + ".json", CONFIG_NAME + "-stats.json",
+    CONFIG_NAME, CONFIG_NAME + "-stats.json",
     CONFIG_NAME + "-queue", CONFIG_NAME + "-advance.json", CONFIG_NAME + "-lockout.json",
 )
 
@@ -77,12 +78,60 @@ def move_file(source, target, transform=lambda content: content):
         sync_dir(source.parent)
 
 
-def setting_bytes(raw):
-    # Use FPP's standard plugin.settings syntax with a single structured value.
-    value = json.loads(raw)
+def setting_bytes(raw, native=False):
+    # Extract the GC2C native setting unchanged rather than round-tripping
+    # numbers, unknown keys or Unicode through another JSON encoder.
+    content = raw.decode("utf-8").strip()
+    if native:
+        key, separator, value = content.partition("=")
+        if separator and key.strip() == "jukeboxConfig":
+            content = value.strip()
+            if content.startswith('"{') and content.endswith('}"'):
+                content = content[1:-1]
+
+    def reject_constant(value):
+        raise ValueError("Invalid JSON constant in Jukebox settings")
+
+    value = json.loads(content, parse_constant=reject_constant)
     if not isinstance(value, dict):
         raise ValueError("The existing Jukebox settings are not a JSON object")
-    return ("jukeboxConfig = " + json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":")) + "\n").encode()
+    return (content + "\n").encode("utf-8")
+
+
+def settings_signature(content):
+    # Ignore only JSON formatting and object key order. Preserve number
+    # spellings and types instead of rounding large values to floats or
+    # comparing booleans as integers.
+    return json.loads(content, parse_int=lambda number: ("int", number),
+                      parse_float=lambda number: ("float", number))
+
+
+def migrate_settings(config, sources, example):
+    """Restore standalone JSON, keeping all copies if settings conflict."""
+    target = config / SETTINGS_NAME
+    candidates = []
+    for directory in sources:
+        for name in (SETTINGS_NAME, CONFIG_NAME):
+            path = directory / name
+            if present(path):
+                candidates.append((path, setting_bytes(read_regular(path), native=name == CONFIG_NAME)))
+    if candidates:
+        content = candidates[0][1]
+        signature = settings_signature(content)
+        if any(settings_signature(candidate) != signature for _, candidate in candidates):
+            raise RuntimeError("Conflicting Jukebox settings; migration stopped without overwriting data")
+        if present(target):
+            # Preserve existing valid JSON byte-for-byte, including formatting.
+            target.chmod(0o600)
+            sync_dir(target.parent)
+        else:
+            write_new(target, content)
+        for source, _ in candidates:
+            if source != target:
+                source.unlink()
+                sync_dir(source.parent)
+    else:
+        write_new(target, setting_bytes(read_regular(example)))
 
 
 @contextmanager
@@ -157,19 +206,18 @@ def migrate(media, config, ram, legacy, old_lock, example):
             # No repeated legacy import: old files cannot resurrect settings.
             if read_regular(ready) != b"2\n":
                 raise RuntimeError("Invalid Jukebox storage version")
+            # The storage layout has not changed. Convert only the active
+            # settings file, even on machines already migrated to v2.
+            migrate_settings(config, [config], example)
             owned_dir(data / "online", 0o700)
             return
         # Coordinate with the previous API only when there is legacy state.
         # Never create a loose /tmp lock on a fresh installation.
         sources = legacy_config_dirs(media, config)
         has_legacy = present(old_lock) or any(
-            present(directory / name) for directory in sources for name in OLD_CONFIG_FILES)
+            present(directory / name) for directory in sources for name in (SETTINGS_NAME, *OLD_CONFIG_FILES))
         with (lock_file(old_lock) if has_legacy else nullcontext()):
-            settings = config / CONFIG_NAME
-            for directory in sources:
-                move_file(directory / (CONFIG_NAME + ".json"), settings, setting_bytes)
-            if not present(settings):
-                write_new(settings, setting_bytes(read_regular(example)))
+            migrate_settings(config, sources, example)
             for old, new in (
                 (CONFIG_NAME + "-stats.json", data / "stats.json"),
                 (CONFIG_NAME + "-queue", data / "queue.json"),
@@ -209,9 +257,8 @@ def uninstall(media, config, ram, legacy, old_lock, reinstall):
         if data.is_dir() and not data.is_symlink():
             (data / "storage-v2.ready").unlink(missing_ok=True)
         remove_owned_dir(data)
-        (config / CONFIG_NAME).unlink(missing_ok=True)
         for directory in legacy_config_dirs(media, config):
-            for name in OLD_CONFIG_FILES:
+            for name in (SETTINGS_NAME, *OLD_CONFIG_FILES):
                 (directory / name).unlink(missing_ok=True)
         remove_owned_dir(legacy)
         old_lock.unlink(missing_ok=True)

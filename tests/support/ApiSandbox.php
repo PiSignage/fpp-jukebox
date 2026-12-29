@@ -106,19 +106,29 @@ final class ApiSandbox
 
     public function config(array $config): void
     {
-        $this->rawConfig('jukeboxConfig = ' . json_encode((object)$config, JSON_THROW_ON_ERROR) . "\n");
+        $this->rawConfig(json_encode((object)$config, JSON_THROW_ON_ERROR) . "\n");
     }
 
     public function rawConfig(string $contents): void
     {
-        if (file_put_contents($this->root . '/relocated-config/plugin.fpp-jukebox', $contents, LOCK_EX) === false) {
+        if (file_put_contents($this->root . '/relocated-config/plugin.fpp-jukebox.json', $contents, LOCK_EX) === false) {
             throw new RuntimeException('Unable to write raw config');
         }
     }
 
     public function readRawConfig(): string
     {
-        return file_get_contents($this->root . '/relocated-config/plugin.fpp-jukebox');
+        return file_get_contents($this->root . '/relocated-config/plugin.fpp-jukebox.json');
+    }
+
+    public function legacyConfigFile(): string
+    {
+        return $this->root . '/relocated-config/plugin.fpp-jukebox';
+    }
+
+    public function configFile(): string
+    {
+        return $this->root . '/relocated-config/plugin.fpp-jukebox.json';
     }
 
     public function queue(array $queue): void

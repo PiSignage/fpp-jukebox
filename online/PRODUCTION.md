@@ -66,8 +66,10 @@ The local manager starts and stops with FPP; updates replace the old manager
 without restarting FPP. The installer resolves the configured media directory
 and moves legacy data to the supported layout:
 
-- FPP settings: `<configDirectory>/plugin.fpp-jukebox` (one structured
-  `jukeboxConfig` setting).
+- Jukebox settings: `<configDirectory>/plugin.fpp-jukebox.json` (standalone
+  JSON). An update converts the previous `plugin.fpp-jukebox` key/value
+  file without changing its settings. Back up this JSON file explicitly;
+  tools that only recognise native FPP plugin settings may not include it.
 - Durable data: `<mediaDirectory>/plugindata/fpp-jukebox/`, including the
   private `online/` directory. Credentials and request journals are mode 0600.
 - Volatile checks: `/dev/shm/fpp-jukebox/` (lockout, process locks and public
