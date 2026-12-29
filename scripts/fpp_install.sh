@@ -4,7 +4,7 @@
 
 set -e
 
-PLUGIN_DIR="$(dirname "$0")"
+PLUGIN_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 PLUGIN_NAME="fpp-jukebox"
 
 # Resolve FPP's logs directory the documented way (supports a relocated
@@ -14,7 +14,10 @@ PLUGIN_NAME="fpp-jukebox"
 : "${FPPDIR:=/opt/fpp}"
 . "${FPPDIR}/scripts/common" 2>/dev/null || true
 LOGDIR="$(getSetting logDirectory 2>/dev/null)"
-LOGDIR="${LOGDIR:-/home/fpp/media/logs}"
+LOGDIR="${LOGDIR:-${MEDIADIR:-$(dirname "$(dirname "$PLUGIN_DIR")")}/logs}"
+MEDIA_DIR="${MEDIADIR:-$(dirname "$(dirname "$PLUGIN_DIR")")}"
+CONFIG_DIR="$(getSetting configDirectory 2>/dev/null || true)"
+CONFIG_DIR="${CONFIG_DIR:-$MEDIA_DIR/config}"
 LOGFILE="${LOGDIR}/plugin-${PLUGIN_NAME}.log"
 
 log() {
@@ -28,8 +31,7 @@ log "=== Jukebox install started (user=$(whoami), , uid=$(id -u))"
 # ── Create media directories ──
 # (log() already mkdir -p's $LOGDIR on every call)
 # Do this FIRST so the media log path is available.
-mkdir -p /home/fpp/media/config
-mkdir -p /home/fpp/media/images
+mkdir -p "$CONFIG_DIR"
 
 # ── Make scripts executable ──
 log "Setting script permissions..."
@@ -38,11 +40,11 @@ chmod +x "${PLUGIN_DIR}/scripts/"*.sh 2>/dev/null || true
 # ── Change logfile owner to fpp ──
 chown fpp:fpp "${LOGFILE}"
 
-PLUGIN_PATH="/home/fpp/media/plugins/${PLUGIN_NAME}"
+PLUGIN_PATH="$PLUGIN_DIR"
 log "Plugin Path: ${PLUGIN_PATH}"
 
 # ── Write default config if none exists ── 
-CONFIG="/home/fpp/media/config/plugin.${PLUGIN_NAME}.json"
+CONFIG="${CONFIG_DIR}/plugin.${PLUGIN_NAME}.json"
 if [[ ! -f "$CONFIG" ]]; then
     log "Write default config to $CONFIG"
     cp "${PLUGIN_PATH}/config/${PLUGIN_NAME}.json.example" "$CONFIG" 2>/dev/null || \
@@ -100,7 +102,7 @@ JSONEOF
 fi
 
 # ── Write default stats if none exists ──
-STATS="/home/fpp/media/config/plugin.${PLUGIN_NAME}-stats.json"
+STATS="${CONFIG_DIR}/plugin.${PLUGIN_NAME}-stats.json"
 if [[ ! -f "$STATS" ]]; then
     log "Write default stats to $STATS"
     cp "${PLUGIN_PATH}/config/${PLUGIN_NAME}-stats.json.example" "$STATS" 2>/dev/null || \
@@ -115,15 +117,6 @@ fi
 # ── Change config files owner to fpp ──
 chown fpp:fpp "${CONFIG}"
 chown fpp:fpp "${STATS}"
-
-PLACEHOLDERIMAGE=/home/fpp/media/images/placeholder.jpg
-if [[ ! -f "$PLACEHOLDERIMAGE" ]]; then
-	log "=== Jukebox Placehoolder image not found, Copy placeholder image to images folder ==="
-	cp "${PLUGIN_PATH}/assets/img/placeholder.jpg" "${PLACEHOLDERIMAGE}"
-	chown fpp:fpp "${PLACEHOLDERIMAGE}"
-else
-    log "=== Jukebox Place holder image found ==="
-fi
 
 # Prepare and install an idle manager; no cloud pairing or enable on fresh install.
 if ! bash "${PLUGIN_PATH}/online/setup-production.sh"; then

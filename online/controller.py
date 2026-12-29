@@ -89,7 +89,6 @@ def safe_error(exc):
 def publish_status(status):
     safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors","sync_done","sync_total","sync_phase") if k in status}
     safe["updated_at"] = int(time.time())
-    save("status.json", safe)
     if PUBLIC_STATUS.parent.is_dir():
         with tempfile.NamedTemporaryFile(mode="w", dir=PUBLIC_STATUS.parent, delete=False) as stream:
             tmp = Path(stream.name)
@@ -385,7 +384,7 @@ def main():
         with (STATE/"controller.lock").open("a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             asyncio.run(run())
-    elif args.command=="status": print(json.dumps(load("status.json"),indent=2))
+    elif args.command=="status": print(json.dumps(json.loads(PUBLIC_STATUS.read_text()),indent=2))
     elif args.command=="forget": (STATE/"credentials.json").unlink(missing_ok=True)
 
 if __name__=="__main__":

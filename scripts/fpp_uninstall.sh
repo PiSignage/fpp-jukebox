@@ -4,7 +4,7 @@
 
 set -e
 
-PLUGIN_DIR="$(dirname "$0")"
+PLUGIN_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 PLUGIN_NAME="fpp-jukebox"
 
 log() {
@@ -17,17 +17,10 @@ log "=== Jukebox uninstall started ==="
 # Stop optional services before removing plugin files; retain private settings.
 if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service || -f /etc/systemd/system/fpp-jukebox-online-manager.socket || -f /etc/systemd/system/fpp-jukebox-online.service ]]; then
     log "Stopping and removing online manager and socket..."
-    bash /home/fpp/media/plugins/fpp-jukebox/online/remove-manager.sh
+    bash "$PLUGIN_DIR/online/remove-manager.sh"
     log "Online manager and socket removed; private pairing retained."
 fi
 
-JUKEBOX_IMG_PLACEHOLDER="/home/fpp/media/images/placeholder.jpg"
-
-if [[ -f "$JUKEBOX_IMG_PLACEHOLDER" ]]; then
-    log "Removing jukebox placeholder image..."
-    rm -f /home/fpp/media/images/placeholder.jpg
-fi
-
-log "=== Jukebox placeholder image removed ==="
+# Never remove the generic shared placeholder: ownership cannot be established.
 
 log "=== Jukebox uninstall complete. Config and media left in place. ==="
