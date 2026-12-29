@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/config/config.php';
 require_once __DIR__ . '/online/status_view.php';
 require_once __DIR__ . '/online/admin_client.php';
 $result = null;
@@ -6,7 +7,7 @@ $serviceKey = jukeboxOnlineServiceKey();
 $csrf = jukeboxOnlineCsrf($serviceKey);
 if (!headers_sent()) header("Cache-Control: no-store");
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['online_action'])) {
-    if (!jukeboxOnlineValidCsrf($csrf, $_POST['online_csrf'] ?? null) || in_array($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '', ['cross-site','same-site'], true)) {
+    if (!jukeboxOnlineValidCsrf($csrf, $_POST['online_csrf'] ?? null) || !jukeboxRequestOriginAllowed($_SERVER, true)) {
         $result = ['ok'=>false,'message'=>'Invalid administration request. Reload the page.'];
     } else {
         $result = jukeboxOnlineAdminRequest($_POST['online_action'], $serviceKey, trim(is_string($_POST['online_code'] ?? null) ? $_POST['online_code'] : ''));
@@ -48,6 +49,8 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <section class="jbo-card">
 <div class="jbo-head"><h2>Jukebox Online</h2><span id="jbo-status"><span class="jbo-pill <?= $connected ? 'jbo-connected' : '' ?>"><?= $escape($label) ?></span></span></div>
 <p>Connect your Jukebox to Jukebox Online and allow visitors to select songs using their phones.</p>
+<p><a href="plugin.php?plugin=fpp-jukebox&amp;page=content.php">Back to Jukebox settings</a></p>
+<p class="jbo-muted">Optional: connecting sends the display title, song catalogue, artwork, public settings, playback and queue state to the paired website. Use public-safe titles and images. Disconnect stops Online transfers.</p>
 <hr class="jbo-rule">
 <p class="jbo-muted">Website</p>
 <p><a href="https://jukebox-online.fpp-zettle.co.uk" target="_blank" rel="noopener noreferrer">jukebox-online.fpp-zettle.co.uk</a></p>
@@ -72,7 +75,7 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <button type="submit" name="online_action" value="disable" <?= in_array($state,['synced','connecting','recovering','error'],true) ? '' : 'hidden' ?>>Disconnect</button>
 </div>
 <details id="jbo-pairing" <?= in_array($state,['unpaired','authentication_failed'],true) ? 'open' : '' ?>><summary>Pair or replace controller</summary>
-<label class="jbo-field">Pairing code<input type="text" name="online_code" maxlength="16" placeholder="Enter your 16-character pairing code" autocomplete="off" spellcheck="false"></label>
+<label class="jbo-field">Pairing code<input type="password" name="online_code" maxlength="16" placeholder="Enter your 16-character pairing code" autocomplete="off" spellcheck="false"></label>
 <button class="jbo-primary" name="online_action" value="pair-production" onclick="return confirm('Connect to the production website? A successful pairing replaces the existing local pairing.')">Connect to Jukebox Online</button>
 <p class="jbo-muted">Don't have a pairing code? Create a show on the Jukebox Online website.</p>
 <button name="online_action" value="pair">Pair with configured website</button>
@@ -87,6 +90,10 @@ $label = $connected ? 'Connected' : (['synced'=>'HTTP connected','disabled'=>'Di
 <button name="online_action" value="sync">Sync Now</button>
 <button name="online_action" value="forget" onclick="return confirm('Revoke this controller on the website first. Remove local credentials?')">Forget pairing</button>
 </div>
+<div class="jbo-actions">
+<button name="online_action" value="clear-history" onclick="return confirm('Clear expired request history? Active requests and recent acknowledgements will be retained.')">Clear Expired Request History</button>
+</div>
+<p class="jbo-muted">Expired Online request IDs and results are automatically removed after one day while FPP is running. This button clears expired records outside the five-minute acknowledgement window without affecting the queue or pairing.</p>
 <p class="jbo-muted">For existing development installations only: pairing with the configured website retains its existing origin. Never use production credentials over HTTP/WS. Use a trusted HTTPS administration connection.</p>
 </details>
 </form>

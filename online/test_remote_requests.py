@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from remote_requests import journal, execute, flush
+from remote_requests import journal, execute, flush, prune_journal, RETENTION_SECONDS, ACK_GRACE_SECONDS
 
 class RemoteTests(unittest.TestCase):
     def test_journal_mode_is_private_and_legacy_mode_is_repaired(self):
@@ -66,4 +66,37 @@ class RemoteTests(unittest.TestCase):
             flush(cloud,db,93)
             self.assertEqual(calls,["a"])
             self.assertEqual(cloud.attempts,2)
+            db.close()
+
+
+    def test_automatic_and_manual_retention_preserve_active_and_ack_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "requests.sqlite3"
+            now = 200000
+            db = journal(path)
+            records = [
+                ("old", now - RETENTION_SECONDS - 1, '{"status":"started"}', 1),
+                ("expired", now - ACK_GRACE_SECONDS - 1, None, 0),
+                ("ack-pending", now - ACK_GRACE_SECONDS, '{"status":"queued"}', 0),
+                ("uncertain-active", now + 10, None, 0),
+            ]
+            with db:
+                db.executemany("INSERT INTO requests VALUES (?,?,?,?)", records)
+            db.close()
+            self.assertEqual(1, prune_journal(path, now=now))
+            self.assertEqual(1, prune_journal(path, now=now, manual=True))
+            db = journal(path)
+            self.assertEqual({"ack-pending", "uncertain-active"},
+                             {row[0] for row in db.execute("SELECT id FROM requests")})
+            db.close()
+
+    def test_missing_history_is_not_created_and_far_future_request_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "requests.sqlite3"
+            self.assertEqual(0, prune_journal(path, manual=True, now=100))
+            self.assertFalse(path.exists())
+            db = journal(path)
+            item = {"id":"12345678-1234-1234-1234-123456789012","sequence":"a","expires_at":1000000}
+            execute(db, item, lambda _: self.fail("unexpected playback"), lambda:100)
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM requests").fetchone()[0])
             db.close()

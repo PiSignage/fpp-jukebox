@@ -55,17 +55,17 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 
 ## Installation
 
-Install the plugin through the FPP Plugin Manager or clone the repository into the appropriate FPP plugin directory.
+Install the plugin through the FPP Plugin Manager.
 
 The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
 
 Composer, PHPUnit and Node.js are development-only tools. They are not needed by the plugin on FPP.
 
-After installation, open the plugin configuration page from the FPP Plugin Manager.
+After installation, open **Content Setup → Jukebox**. Use the **Jukebox Online** button on that page for optional Online configuration.
 
 ## Optional Jukebox Online
 
-Share a public mobile song-selection page with visitors using [Jukebox Online](https://jukebox-online.fpp-zettle.co.uk). Pair using a single-use website code; local playback does not depend on the online service. See the [setup and troubleshooting guide](online/PRODUCTION.md).
+Share a public mobile song-selection page with visitors using [Jukebox Online](https://jukebox-online.fpp-zettle.co.uk). Pair using a single-use website code; local playback does not depend on the online service. See the [setup and troubleshooting guide](online/PRODUCTION.md). Online is off until paired and does not require opening inbound ports. See the [privacy and security details](#privacy-and-security).
 
 ## Guest Interface
 
@@ -534,6 +534,50 @@ POST /statistics/reset
 ```
 
 Returns or resets jukebox play statistics, including daily history, period totals, and per-song period counts.
+
+## Privacy and security
+
+Local use requires no account, analytics service or internet connection. The
+guest interface and API are served by FPP, so protect FPP with its own password
+and restrict access to your trusted display network. Do not expose FPP's
+web server or API directly to the internet. The plugin does not add a network
+listener or open firewall ports; it uses a private local Unix socket for
+Online administration. Local API requests act on FPP playback, including
+song selection, queue clearing and statistics reset.
+
+- **Local records:** the queue keeps anonymous song selections until played or
+  cleared. Statistics keep aggregate per-song and daily counts, not visitor
+  identities or individual play timestamps. Reset Statistics on the Status page
+  deletes the counts. The existing lifetime totals are retained on upgrades.
+- **Optional Online:** explicitly pairing sends show title and public settings,
+  song names, artwork, current playback, queue state, the most-popular song,
+  pairing/authentication and acknowledgement data to
+  `jukebox-online.fpp-zettle.co.uk` (or your configured test website and its
+  advertised WebSocket host). It does not send a visitor's name or contact
+  details, raw play history or hardware serial number. Do not put private
+  information in public titles, artwork or QR links. The website has its
+  own privacy and retention arrangements.
+- **Request history:** the private request journal stores opaque request IDs,
+  expiry and results to prevent duplicate playback. Expired records are
+  removed after 24 hours past expiry while FPP is running, even if Online is
+  disconnected. **Clear Expired Request History** in Online connection
+  management removes older expired records immediately, without removing
+  active reservations or records within the five-minute acknowledgement
+  retry window.
+- **Disconnect / Forget pairing:** Disconnect stops Online transfers; Forget
+  Pairing removes local controller credentials. Revoke that controller on the
+  website first. Both actions leave the local Jukebox available.
+- **QR links:** the plugin encodes the configured link locally. A visitor
+  chooses whether to open it on their phone. Pages served by this plugin do
+  not load third-party CDN scripts or fonts.
+
+All mutating API requests require `Content-Type: application/json` (including
+POST requests with no body). Direct native clients on the trusted network
+can continue to use the API; browser requests from a different origin are
+rejected. Administration forms require same-origin browser context. This
+prevents cross-site request forgery; it is not a replacement for FPP's own
+authentication. Access FPP using its direct local origin rather than an
+untrusted proxy or embedded external page.
 
 ## FPP Integration
 

@@ -8,7 +8,7 @@ Jukebox Online is optional. Local touchscreen playback does not require an accou
 2. Configure enabled songs, artwork, availability and queue settings in FPP.
 3. Register at https://jukebox-online.fpp-zettle.co.uk and create a show.
 4. Open the show's Controller page and generate a single-use pairing code (valid for ten minutes).
-5. Open Jukebox Online in FPP, enter the code and connect. No separate administration key is required.
+5. In FPP open Content Setup → Jukebox, select Jukebox Online, enter the code and connect. No separate administration key is required.
 6. Wait for Connected, WebSocket subscription and song synchronisation. Open the visitor URL or scan its QR code and request a song.
 
 Pairing replaces the previous controller for that show. Keep codes private. FPP remains authoritative for availability, playback and the queue.
@@ -20,6 +20,7 @@ Pairing replaces the previous controller for that show. Keep codes private. FPP 
 - Enable reconnects using retained credentials.
 - Restart restarts the controller when enabled.
 - Forget pairing removes local pairing; revoke the controller on the website when retiring it.
+- Clear Expired Request History deletes expired journal entries outside the five-minute acknowledgement retry window, without changing pairing or the queue.
 
 ## Troubleshooting
 
@@ -31,7 +32,31 @@ Local playback remains available during an internet outage, subject to FPP setti
 
 Enable FPP password protection and restrict administration to a trusted network. Use HTTPS where available. Do not expose FPP administration or its local API directly to the internet.
 The manager uses an internal credential outside the web root; PHP derives a separate CSRF token. Local processes with access to the credential (including other plugins running as fpp) are trusted. This is not isolation between plugins.
-Online sends enabled song metadata, artwork, relevant configuration, playback and queue state to the website. Visitor links are public; do not include private information in titles, images or donation links. Sequence files are not uploaded by the online controller.
+Online is off until the operator pairs. The controller sends enabled song
+metadata, artwork, public configuration (including a configured QR link),
+playback, queue state, most-popular song and request acknowledgements to
+`jukebox-online.fpp-zettle.co.uk` or the explicitly configured test website
+and its designated WebSocket server. Pairing and bearer authentication are
+sent only to the paired HTTP API; the WebSocket uses channel authorisation.
+Visitor links are public; do not include private information in titles,
+images or links. Sequence files and raw statistics are not uploaded.
+
+The request journal records request IDs, expiry and outcome rather than names
+or contact information. It automatically removes records 24 hours after expiry
+when FPP is running; the idle manager also performs this cleanup when Online
+is disconnected. If the player is powered off, cleanup resumes when it starts.
+Use Clear Expired Request History for immediate cleanup of records whose
+five-minute acknowledgement grace period has elapsed. Active requests and
+eligible acknowledgements are never deleted by that control. Request lifetime
+is bounded to at most one day, so ordinary records are retained for at most
+approximately two days while the player is running. The website maintains its
+own independent data handling.
+
+The plugin exposes no separate TCP listener and installs no tunnel. FPP's own
+web server still exposes the local API to its network; do not expose it to
+the internet. The local root-controlled service authentication key is owned
+by fpp and readable by the web server group only (0640); cloud credentials
+and the request journal remain private (0600).
 
 ## Upgrade, uninstall and reinstall
 

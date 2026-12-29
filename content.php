@@ -1,9 +1,5 @@
 <?php
 
-ini_set('display_errors', '1');
-ini_set('display_startup_errors', '1');
-error_reporting(E_ALL);
-
 require_once 'common.php';
 require_once __DIR__ . '/config/config.php';
 
@@ -103,6 +99,13 @@ $contentLabelSingular =
 
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST' &&
+    isset($_POST['saveJukebox']) &&
+    !jukeboxRequestOriginAllowed($_SERVER, true)
+) {
+    http_response_code(403);
+    $saveError = 'Invalid administration request. Open the Jukebox settings page and try again.';
+} elseif (
+    $_SERVER['REQUEST_METHOD'] === 'POST' &&
     isset($_POST['saveJukebox'])
 ) {
 
@@ -194,20 +197,16 @@ if (
 
     $qrcodeConfig = array(
         'enabled' => isset($_POST['qrEnabled']),
-        'buttonText' => trim($_POST['qrButtonText'] ?? 'Support Our Charity'),
-        'title' => trim($_POST['qrTitle'] ?? 'Support Our Charity'),
-        'url' => trim($_POST['qrUrl'] ?? ''),
-        'message' => trim(
-            $_POST['qrMessage']
-                ?? 'Scan the QR code with your phone to visit our page.'
-        )
+        'buttonText' => jukeboxFormText($_POST['qrButtonText'] ?? 'Support Our Charity', 'Support Our Charity'),
+        'title' => jukeboxFormText($_POST['qrTitle'] ?? 'Support Our Charity', 'Support Our Charity'),
+        'url' => jukeboxFormText($_POST['qrUrl'] ?? '', ''),
+        'message' => jukeboxFormText($_POST['qrMessage']
+                ?? 'Scan the QR code with your phone to visit our page.', 'Scan the QR code with your phone to visit our page.')
     );
 
     $newConfig = array(
         'enabled' => isset($_POST['enabled']),
-        'title' => trim(
-            $_POST['jukeboxTitle'] ?? 'Jukebox'
-        ),
+        'title' => jukeboxFormText($_POST['jukeboxTitle'] ?? 'Jukebox', 'Jukebox'),
         'scheduleEnabled' => isset($_POST['scheduleEnabled']),
         'schedules' => $schedules,
         'lockoutSeconds' => max(
@@ -221,9 +220,9 @@ if (
         ),
         'allowDuplicateQueueSongs' => isset($_POST['allowDuplicateQueueSongs']),
         'lockoutStarts' => 'play',
-        'contentType' => $_POST['contentType'] ?? 'sequence',
-        'backgroundType' => $_POST['backgroundType'] ?? 'sequence',
-        'backgroundSequence' => $_POST['backgroundSequence'] ?? '',
+        'contentType' => in_array($_POST['contentType'] ?? '', ['sequence', 'video'], true) ? $_POST['contentType'] : 'sequence',
+        'backgroundType' => in_array($_POST['backgroundType'] ?? '', ['sequence', 'playlist', 'video'], true) ? $_POST['backgroundType'] : 'sequence',
+        'backgroundSequence' => jukeboxIsValidContentFilename($_POST['backgroundSequence'] ?? '') ? $_POST['backgroundSequence'] : '',
         'clockFormat' =>
         in_array(
             $_POST['clockFormat'] ?? '24',
@@ -248,11 +247,11 @@ if (
         'sequences' => array()
     );
 
-    $sequences = $_POST['sequence'] ?? array();
-    $titles = $_POST['title'] ?? array();
-    $enabled = $_POST['sequenceEnabled'] ?? array();
-    $artwork = $_POST['artwork'] ?? array();
-    $order = $_POST['order'] ?? array();
+    $sequences = is_array($_POST['sequence'] ?? null) ? $_POST['sequence'] : array();
+    $titles = is_array($_POST['title'] ?? null) ? $_POST['title'] : array();
+    $enabled = is_array($_POST['sequenceEnabled'] ?? null) ? $_POST['sequenceEnabled'] : array();
+    $artwork = is_array($_POST['artwork'] ?? null) ? $_POST['artwork'] : array();
+    $order = is_array($_POST['order'] ?? null) ? $_POST['order'] : array();
 
     foreach ($sequences as $index => $sequenceName) {
 
@@ -264,7 +263,7 @@ if (
         $sequenceArtwork = '';
 
         if (
-            isset($artwork[$index]) &&
+            is_string($artwork[$index] ?? null) &&
             $artwork[$index] !== ''
         ) {
 
@@ -291,12 +290,7 @@ if (
 
         $newConfig['sequences'][] = array(
             'sequence' => $sequenceName,
-            'title' => trim(
-                $titles[$index] ?? pathinfo(
-                    $sequenceName,
-                    PATHINFO_FILENAME
-                )
-            ),
+            'title' => jukeboxFormText($titles[$index] ?? null, pathinfo($sequenceName, PATHINFO_FILENAME)),
             'enabled' => isset(
                 $enabled[$index]
             ),
@@ -321,6 +315,7 @@ if (
 
 // Get available Jukebox content
 $fppSequences = array();
+$fppInventoryContext = stream_context_create(['http' => ['timeout' => 5, 'follow_location' => 0]]);
 
 $contentType =
     $config['contentType']
@@ -329,7 +324,7 @@ $contentType =
 if ($contentType === 'video') {
     // Load FPP videos
     $videoResponse = @file_get_contents(
-        'http://127.0.0.1/api/files/videos'
+        'http://127.0.0.1/api/files/videos', false, $fppInventoryContext
     );
 
     if ($videoResponse !== false) {
@@ -357,7 +352,7 @@ if ($contentType === 'video') {
 } else {
     // Load FPP sequences.
     $sequenceResponse = @file_get_contents(
-        'http://127.0.0.1/api/sequence'
+        'http://127.0.0.1/api/sequence', false, $fppInventoryContext
     );
 
     if ($sequenceResponse !== false) {
@@ -373,7 +368,7 @@ if ($contentType === 'video') {
 }
 
 $playlistResponse = @file_get_contents(
-    'http://127.0.0.1/api/playlists'
+    'http://127.0.0.1/api/playlists', false, $fppInventoryContext
 );
 
 $fppPlaylists = array();
@@ -807,7 +802,8 @@ usort(
         <h2 class="mb-0">
             Jukebox
         </h2>
-        <div class="d-flex align-items-center gap-2 sled-donate-row">
+        <div class="d-flex align-items-center flex-wrap gap-2 sled-donate-row">
+            <a href="plugin.php?plugin=fpp-jukebox&amp;page=online.php" class="btn btn-outline-primary">Jukebox Online</a>
             <a href="https://fpp-zettle.co.uk/docs/Jukebox" target="_blank" rel="noopener noreferrer"
                 class="sled-btn">
                 <i class="fas fa-fw fa-tower-broadcast"></i> Online Docs
@@ -1846,7 +1842,7 @@ usort(
     const API_BASE = '/api/plugin/fpp-jukebox';
     const savedBackgroundItem =
         <?= json_encode(
-            $config['backgroundSequence'] ?? ''
+            $config['backgroundSequence'] ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
         ) ?>;
     document.addEventListener(
         'DOMContentLoaded',

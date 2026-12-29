@@ -198,7 +198,8 @@ function jukeboxGetFppSequences()
                 'http' => array(
                     'method' => 'GET',
                     'timeout' => 5,
-                    'ignore_errors' => true
+                    'ignore_errors' => true,
+                    'follow_location' => 0
                 )
             )
         );
@@ -254,7 +255,8 @@ function jukeboxGetFppPlaylists()
                 'http' => array(
                     'method' => 'GET',
                     'timeout' => 5,
-                    'ignore_errors' => true
+                    'ignore_errors' => true,
+                    'follow_location' => 0
                 )
             )
         );
@@ -304,7 +306,8 @@ function jukeboxGetFppVideos()
                 'http' => array(
                     'method' => 'GET',
                     'timeout' => 5,
-                    'ignore_errors' => true
+                    'ignore_errors' => true,
+                    'follow_location' => 0
                 )
             )
         );
@@ -657,6 +660,9 @@ function jukeboxPlaybackUrl($filename, $contentType, $backgroundType, $hasBackgr
 
 function jukeboxPlay()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     // Prevent concurrent playback requests.
     $playbackLock = jukeboxAcquirePlaybackLock();
 
@@ -969,7 +975,8 @@ function jukeboxFppRequest($url, $timeout = 5)
         'http' => [
             'method' => 'GET',
             'timeout' => $timeout,
-            'ignore_errors' => true
+            'ignore_errors' => true,
+            'follow_location' => 0
         ]
     ]);
 
@@ -1018,6 +1025,19 @@ function jukeboxLog($message)
         @file_put_contents($path, '[' . date('Y-m-d H:i:s') . '] ' . $message . PHP_EOL,
             FILE_APPEND | LOCK_EX);
     }
+}
+
+/** Reject simple cross-site POSTs, including forms and no-CORS fetches. */
+function jukeboxMutationRejection()
+{
+    if (!jukeboxRequestOriginAllowed($_SERVER)) {
+        return [403, 'Cross-origin jukebox requests are not allowed.'];
+    }
+    $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    if ($contentType !== 'application/json') {
+        return [415, 'Jukebox POST requests require application/json.'];
+    }
+    return null;
 }
 
 /** Volatile state is deliberately not persisted across device reboots. */
@@ -1492,6 +1512,9 @@ function jukeboxGetStatistics()
 
 function jukeboxResetStatistics()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     // Serialize resets with the read/modify/write in jukeboxRecordPlay().
     $playbackLock = jukeboxAcquirePlaybackLock();
     if ($playbackLock === false) {
@@ -1981,6 +2004,9 @@ function jukeboxReconcileAdvance($state, $status)
  */
 function jukeboxProcessAdvanceQueue()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     $lock = jukeboxAcquirePlaybackLock();
     if ($lock === false) {
         return jukeboxPlaybackBusyError();
@@ -2080,6 +2106,9 @@ function jukeboxProcessAdvanceQueue()
 
 function jukeboxPlayNextQueued()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     // Prevent concurrent playback and queue processing.
     $playbackLock = jukeboxAcquirePlaybackLock();
 
@@ -2302,6 +2331,9 @@ function jukeboxGetQueue()
 // Remove queue item
 function jukeboxRemoveQueueItem()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     $input =
         json_decode(
             file_get_contents('php://input'),
@@ -2460,6 +2492,9 @@ function jukeboxIsBackgroundPlaying()
  */
 function jukeboxClearQueueApi()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     $playbackLock = jukeboxAcquirePlaybackLock();
 
     if ($playbackLock === false) {

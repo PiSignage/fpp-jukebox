@@ -189,9 +189,9 @@ final class ApiSandbox
         return json_decode(file_get_contents(__DIR__ . '/../fixtures/' . basename($name) . '.json'), true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function request(string $endpoint, string $method = 'GET', ?array $body = null): array
+    public function request(string $endpoint, string $method = 'GET', ?array $body = null, ?string $headers = null): array
     {
-        return $this->requestAt($this->apiOrigin, $endpoint, $method, $body);
+        return $this->requestAt($this->apiOrigin, $endpoint, $method, $body, $headers);
     }
 
     public function secondRequest(string $endpoint, string $method = 'GET', ?array $body = null): array
@@ -200,12 +200,17 @@ final class ApiSandbox
         return $this->requestAt($this->secondApiOrigin, $endpoint, $method, $body);
     }
 
-    private function requestAt(string $origin, string $endpoint, string $method, ?array $body): array
+    private function requestAt(string $origin, string $endpoint, string $method, ?array $body, ?string $headers = null): array
     {
         $options = ['method' => $method, 'timeout' => 15, 'ignore_errors' => true];
-        if ($body !== null) {
+        if ($method === 'POST') {
             $options['header'] = "Content-Type: application/json\r\n";
+        }
+        if ($body !== null) {
             $options['content'] = json_encode($body, JSON_THROW_ON_ERROR);
+        }
+        if ($headers !== null) {
+            $options['header'] = $headers;
         }
         $response = file_get_contents($origin . '/api/plugin/fpp-jukebox/' . $endpoint, false,
             stream_context_create(['http' => $options]));

@@ -13,6 +13,7 @@ import getpass
 from pathlib import Path
 import controller as c
 from plugin_log import LOG, configure, failure
+from remote_requests import prune_journal
 
 def authorize(key, settings):
     return isinstance(key,str) and len(key)<=256 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(),settings.get("key_hash",""))
@@ -54,6 +55,7 @@ class Manager:
         self.retry_at=0
         self.failures=0
         self.auth_failed=False
+        self.next_history_purge=0
         try: self.enabled=c.load("enabled.json").get("enabled") is True
         except FileNotFoundError: pass
     def stop(self):
@@ -119,6 +121,10 @@ class Manager:
                 return {"ok":False,"message":"Controller starting. Try again shortly."}
             self.child.send_signal(signal.SIGUSR1)
             return {"ok":True,"message":"Synchronisation requested."}
+        elif action=="clear-history":
+            prune_journal(c.STATE/"requests.sqlite3", manual=True)
+            LOG.info("Expired request history cleared")
+            return {"ok":True,"message":"Expired request history cleared. Active requests and recent acknowledgements retained."}
         elif action=="forget":
             self.set_enabled(False)
             self.stop()
@@ -141,6 +147,14 @@ class Manager:
                 delay=min(60,2**min(self.failures,6))
                 self.retry_at=time.monotonic()+delay
                 c.publish_status({"state":"recovering","websocket":"disconnected","error":"Controller exited; retry scheduled"})
+        # The controller prunes its journal while running. The idle manager
+        # also prunes it, even when Online is disconnected or unpaired.
+        if self.child is None and time.monotonic() >= self.next_history_purge:
+            self.next_history_purge = time.monotonic() + 60
+            try:
+                prune_journal(c.STATE/"requests.sqlite3")
+            except Exception as exc:
+                failure("Request history cleanup failed", exc)
         if not self.enabled:
             c.publish_status({"state":"authentication_failed" if self.auth_failed else ("disabled" if (c.STATE/"credentials.json").is_file() else "unpaired"),"websocket":"disconnected"})
         self.start()

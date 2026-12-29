@@ -10,13 +10,6 @@ $menuEntries = array(
     ),
 
     array(
-        'text' => 'Jukebox Online',
-        'type' => 'content',
-        'page' => 'online.php',
-        'wrap' => 1
-    ),
-
-    array(
         'text' => 'Jukebox Status',
         'type' => 'status',
         'page' => 'status.php',

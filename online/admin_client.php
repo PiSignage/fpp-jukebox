@@ -15,7 +15,7 @@ function jukeboxOnlineValidCsrf(string $expected, $provided): bool
 }
 function jukeboxOnlineAdminRequest($action, $key, $code = '')
 {
-    if (!in_array($action, ['pair','pair-production','enable','disable','restart','sync','forget'], true) ||
+    if (!in_array($action, ['pair','pair-production','enable','disable','restart','sync','forget','clear-history'], true) ||
         !is_string($key) || strlen($key) < 20 || strlen($key) > 256 ||
         !is_string($code) || strlen($code) > 16) {
         return ['ok'=>false,'message'=>'Invalid administration request.'];

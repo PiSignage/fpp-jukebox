@@ -24,6 +24,8 @@
                 display order.
             </p>
 
+            <p>Optional Jukebox Online is disabled until you pair. It sends show settings, song names, artwork and playback information to the paired website so visitors can request songs. You can disconnect Online without disabling the local interface.</p>
+            <p><a href="plugin.php?plugin=fpp-jukebox&amp;page=content.php">Jukebox settings and Online management</a></p>
             <p>Full docs found here: <a href="https://fpp-zettle.co.uk/docs/Jukebox">Docs</a></p>
 
             <h5 class="mt-4">

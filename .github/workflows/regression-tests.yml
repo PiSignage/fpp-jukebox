@@ -94,6 +94,7 @@ jobs:
         run: |
           python3 tests/lifecycle_test.py
           python3 tests/storage_test.py
+          python3 tests/metadata_test.py
 
 
   online-python:

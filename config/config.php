@@ -239,3 +239,56 @@ function jukeboxIsValidContentFilename($filename)
         strpbrk($filename, "/\\") === false &&
         preg_match('/[\x00-\x1F\x7F]/', $filename) === 0;
 }
+
+
+/** Verify browser origin without treating an absent Origin as LAN authentication. */
+function jukeboxRequestOriginAllowed(array $server, bool $requireBrowserProof = false): bool
+{
+    $site = $server['HTTP_SEC_FETCH_SITE'] ?? '';
+    if (!is_string($site) || !in_array($site, ['', 'same-origin', 'none'], true)) {
+        return false;
+    }
+
+    $origin = $server['HTTP_ORIGIN'] ?? null;
+    $referer = $server['HTTP_REFERER'] ?? null;
+    if ($origin === null && $referer === null) {
+        return !$requireBrowserProof || $site === 'same-origin';
+    }
+
+    $host = $server['HTTP_HOST'] ?? '';
+    if (!is_string($host) || $host === '' || preg_match('/\s/', $host)
+        || strpbrk($host, "/\\?#@") !== false) {
+        return false;
+    }
+    $scheme = (!empty($server['HTTPS']) && strtolower((string)$server['HTTPS']) !== 'off')
+        || (string)($server['SERVER_PORT'] ?? '') === '443' ? 'https' : 'http';
+    $expected = parse_url($scheme . '://' . $host);
+    if (!is_array($expected) || !isset($expected['host'])) {
+        return false;
+    }
+    $port = $expected['port'] ?? ($scheme === 'https' ? 443 : 80);
+    foreach ([$origin, $referer] as $value) {
+        if ($value === null) {
+            continue;
+        }
+        if (!is_string($value) || $value === '' || preg_match('/[\x00-\x20\x7f]/', $value)) {
+            return false;
+        }
+        $actual = parse_url($value);
+        if ($value === $origin && (isset($actual['path']) || isset($actual['query']) || isset($actual['fragment']))) {
+            return false;
+        }
+        if (!is_array($actual) || isset($actual['user']) || isset($actual['pass'])
+            || ($actual['scheme'] ?? '') !== $scheme
+            || strtolower($actual['host'] ?? '') !== strtolower($expected['host'])
+            || ($actual['port'] ?? ($scheme === 'https' ? 443 : 80)) !== $port) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function jukeboxFormText($value, string $fallback = ''): string
+{
+    return is_string($value) ? trim($value) : $fallback;
+}
