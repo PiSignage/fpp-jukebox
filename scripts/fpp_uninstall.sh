@@ -14,13 +14,16 @@ log() {
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then log "Jukebox uninstall failed (exit $rc)"; fi' EXIT
 log "=== Jukebox uninstall started ==="
 
-# Stop optional services before removing plugin files; retain private settings.
-if [[ -f /etc/systemd/system/fpp-jukebox-online-manager.service || -f /etc/systemd/system/fpp-jukebox-online-manager.socket || -f /etc/systemd/system/fpp-jukebox-online.service ]]; then
-    log "Stopping and removing online manager and socket..."
-    bash "$PLUGIN_DIR/online/remove-manager.sh"
-    log "Online manager and socket removed; private pairing retained."
+# Remove manager/socket and the local administration key even after an
+# interrupted installation. Re-running this command is safe.
+bash "$PLUGIN_DIR/online/remove-manager.sh"
+
+# The separate storage-migration stage will handle legacy private state.
+# Retain existing show configuration and pairing for now, but do not leave
+# the Online controller enabled after a genuine removal.
+if [[ "${FPP_PLUGIN_REINSTALL:-0}" != "1" && -d /home/fpp/.fpp-jukebox-online ]]; then
+    runuser -u fpp -- python3 -c 'import os,tempfile; from pathlib import Path; p=Path("/home/fpp/.fpp-jukebox-online"); fd,name=tempfile.mkstemp(dir=p); os.write(fd,b"{\"enabled\":false}"); os.close(fd); os.replace(name,p/"enabled.json")'
 fi
 
 # Never remove the generic shared placeholder: ownership cannot be established.
-
 log "=== Jukebox uninstall complete. Config and media left in place. ==="

@@ -1,7 +1,8 @@
 [Unit]
+PartOf=fppd.service
 Description=FPP Jukebox Online unprivileged manager
 Requires=fpp-jukebox-online-manager.socket
-After=network-online.target
+After=fpp-jukebox-online-manager.socket
 [Service]
 User=fpp
 Group=fpp
@@ -15,5 +16,3 @@ ProtectSystem=full
 PrivateTmp=true
 Restart=on-failure
 RestartSec=10
-[Install]
-WantedBy=multi-user.target

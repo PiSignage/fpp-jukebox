@@ -1,8 +1,14 @@
 #!/bin/bash
 # Idempotent automatic setup; never replace an existing pairing.
 set -euo pipefail
-base=/home/fpp/media/plugins/fpp-jukebox/online
+base="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 test "$(id -u)" = 0
+# If dependency setup or provisioning fails, the previous Online process
+# must not keep running against files that have already been updated.
+bash "$base/stop-manager.sh"
+# On failure remove stale service definitions; retain the private pairing for a
+# later retry. Local playback remains independent of optional Online setup.
+trap 'rc=$?; if (( rc != 0 )); then bash "$base/remove-manager.sh" || true; fi' EXIT
 if ! runuser -u fpp -- "$base/.venv/bin/python" -c 'import websockets, PIL' >/dev/null 2>&1; then
     bash "$base/prepare-dependencies.sh"
 fi
@@ -38,8 +44,4 @@ else:
         if os.path.exists(tmp): os.unlink(tmp)
 PY
 runuser -u fpp -- "$base/.venv/bin/python" "$base/manager.py" provision-automatic
-if systemctl is-active --quiet fpp-jukebox-online-manager.service; then
-    bash "$base/refresh-manager.sh"
-else
-    bash "$base/install-manager.sh"
-fi
+bash "$base/install-manager.sh"

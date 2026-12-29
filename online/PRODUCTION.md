@@ -35,7 +35,7 @@ Online sends enabled song metadata, artwork, relevant configuration, playback an
 
 ## Upgrade, uninstall and reinstall
 
-Upgrades retain existing configuration and pairing. Uninstall stops and removes the manager and socket while retaining private state, credentials and the replay journal. Reinstall restores the manager; explicitly Enable to reconnect. Revoke on the website and forget locally before permanently retiring a controller.
+Upgrades retain existing configuration, pairing and the connection setting. The local manager starts with FPP and stops with FPP; it is not independently enabled at boot. Updates replace the old manager and restart it only when FPP is running. Uninstall removes the manager, socket and local administration key. FPP 10.4+ Reinstall preserves the connection setting; an ordinary uninstall disables the retained pairing. Older FPP versions do not distinguish Reinstall from Uninstall, so explicitly Enable after reinstalling. Revoke on the website and forget locally before permanently retiring a controller.
 Keep backups private. Do not delete private state during routine upgrades.
 
 ## Release verification

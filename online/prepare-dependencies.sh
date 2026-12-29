@@ -1,7 +1,7 @@
 #!/bin/bash
 # Optional dependencies only. Never provision or enable a controller here.
 set -euo pipefail
-base=/home/fpp/media/plugins/fpp-jukebox/online
+base="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 test "$(id -u)" = 0
 if ! test -x "$base/.venv/bin/python"; then
     runuser -u fpp -- python3 -m venv "$base/.venv"

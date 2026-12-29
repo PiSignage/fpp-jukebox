@@ -13,11 +13,9 @@ PLUGIN_NAME="fpp-jukebox"
 # install script and the daemon, per the plugin guidelines' logging rules.
 : "${FPPDIR:=/opt/fpp}"
 . "${FPPDIR}/scripts/common" 2>/dev/null || true
-LOGDIR="$(getSetting logDirectory 2>/dev/null)"
-LOGDIR="${LOGDIR:-${MEDIADIR:-$(dirname "$(dirname "$PLUGIN_DIR")")}/logs}"
 MEDIA_DIR="${MEDIADIR:-$(dirname "$(dirname "$PLUGIN_DIR")")}"
-CONFIG_DIR="$(getSetting configDirectory 2>/dev/null || true)"
-CONFIG_DIR="${CONFIG_DIR:-$MEDIA_DIR/config}"
+LOGDIR="${LOGDIR:-$MEDIA_DIR/logs}"
+CONFIG_DIR="${CFGDIR:-$MEDIA_DIR/config}"
 LOGFILE="${LOGDIR}/plugin-${PLUGIN_NAME}.log"
 
 log() {
@@ -26,7 +24,7 @@ log() {
     echo "$msg" >> "$LOGFILE" 2>/dev/null || echo "$msg"
 }
 
-log "=== Jukebox install started (user=$(whoami), , uid=$(id -u))"
+log "=== Jukebox install started (user=$(whoami), uid=$(id -u))"
 
 # ── Create media directories ──
 # (log() already mkdir -p's $LOGDIR on every call)

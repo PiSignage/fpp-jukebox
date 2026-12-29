@@ -1,0 +1,150 @@
+"""Exercise lifecycle hooks in a sandbox without touching host systemd or /etc."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+SOCKET = "fpp-jukebox-online-manager.socket"
+SERVICE = "fpp-jukebox-online-manager.service"
+LEGACY = "fpp-jukebox-online.service"
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.etc = self.root / "etc"
+        self.units = self.etc / "systemd/system"
+        self.units.mkdir(parents=True)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.online = self.root / "online"
+        self.online.mkdir()
+        self.home = self.root / "home/fpp/.fpp-jukebox-online"
+        self.home.mkdir(parents=True)
+        (self.home / "manager.json").write_text("{}")
+        (self.home / "enabled.json").write_text('{"enabled":true}')
+        python = self.online / ".venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.write_text("#!/bin/bash\nexit 0\n")
+        python.chmod(0o755)
+        for name in (SOCKET, SERVICE):
+            shutil.copyfile(ROOT / "online" / name, self.online / name)
+        self.script("online/stop-manager.sh")
+        self.script("online/remove-manager.sh")
+        self.trace = self.root / "trace"
+        self.trace.touch()
+        self.env = dict(os.environ, PATH=str(self.bin)+":"+os.environ["PATH"],
+                        TRACE=str(self.trace), UNITS=str(self.units), FPP_ACTIVE="1")
+        self.mock("id", 'echo 0')
+        self.mock("runuser", 'shift 3; exec "$@"')
+        self.mock("systemctl", r'''
+echo "$*" >> "$TRACE"
+case "$1" in
+    cat) test -f "$UNITS/$2";;
+    is-active) test "$FPP_ACTIVE" = 1;;
+    *) exit 0;;
+esac
+''')
+
+    def mock(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/bash\n"+body+"\n")
+        path.chmod(0o755)
+
+    def script(self, name):
+        source = ROOT / name
+        directory = self.root / source.parent.name
+        directory.mkdir(exist_ok=True)
+        target = directory / source.name
+        # Adapt only the sandbox copy's absolute host paths, as in ApiSandbox.
+        target.write_text(source.read_text().replace("/etc/", str(self.etc)+"/")
+                          .replace("/home/fpp/", str(self.root / "home/fpp")+"/"))
+        return target
+
+    def run_script(self, name, **env):
+        subprocess.run(["bash", str(self.script(name))], check=True,
+                       env=dict(self.env, **env), capture_output=True, text=True)
+
+    def calls(self):
+        return self.trace.read_text().splitlines()
+
+    def test_fresh_install_only_starts_when_fpp_running(self):
+        self.run_script("online/install-manager.sh", FPP_ACTIVE="0")
+        self.assertNotIn(f"start {SOCKET} {SERVICE}", self.calls())
+        self.assertTrue((self.units / SERVICE).exists())
+        self.assertTrue((self.units / SOCKET).exists())
+        self.assertFalse(any(line.startswith("enable ") for line in self.calls()))
+        self.run_script("online/install-manager.sh")
+        self.assertIn(f"start {SOCKET} {SERVICE}", self.calls())
+
+    def test_upgrade_stops_old_services_and_retains_enabled_state(self):
+        for name in (SOCKET, SERVICE, LEGACY):
+            (self.units / name).touch()
+        self.run_script("online/install-manager.sh")
+        calls = self.calls()
+        self.assertLess(calls.index(f"stop {SOCKET} {SERVICE} {LEGACY}"),
+                        calls.index("daemon-reload"))
+        self.assertLess(calls.index("daemon-reload"), calls.index(f"start {SOCKET} {SERVICE}"))
+        self.assertFalse((self.units / LEGACY).exists())
+        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
+        self.assertFalse(any(line.startswith("enable ") for line in calls))
+
+    def test_failed_upgrade_removes_old_units_instead_of_leaving_old_manager(self):
+        for name in (SOCKET, SERVICE):
+            (self.units / name).touch()
+        self.script("online/prepare-dependencies.sh")
+        (self.online / ".venv/bin/python").write_text("#!/bin/bash\nexit 1\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_script("online/setup-production.sh")
+        self.assertFalse((self.units / SOCKET).exists())
+        self.assertFalse((self.units / SERVICE).exists())
+        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
+        calls = self.calls()
+        self.assertIn(f"stop {SOCKET} {SERVICE}", calls)
+        self.assertNotIn(f"start {SOCKET} {SERVICE}", calls)
+
+    def test_hooks_are_nonblocking_and_absent_units_are_noop(self):
+        self.run_script("scripts/postStart.sh")
+        self.run_script("scripts/preStop.sh")
+        self.assertEqual([], self.calls())
+        for name in (SOCKET, SERVICE):
+            (self.units / name).touch()
+        self.run_script("scripts/postStart.sh")
+        self.run_script("scripts/preStop.sh")
+        self.assertEqual([f"--no-block start {SOCKET} {SERVICE}",
+                          f"--no-block stop {SOCKET} {SERVICE}"], self.calls())
+
+    def test_uninstall_removes_partial_install_and_is_repeatable(self):
+        (self.units / SOCKET).touch()
+        key_dir = self.etc / "fpp-jukebox-online"
+        key_dir.mkdir()
+        (key_dir / "admin.key").touch()
+        self.run_script("online/remove-manager.sh")
+        self.run_script("online/remove-manager.sh")
+        self.assertFalse((self.units / SOCKET).exists())
+        self.assertFalse(key_dir.exists())
+        self.assertIn(f"stop {SOCKET}", self.calls())
+        self.assertEqual(self.calls().count(f"stop {SOCKET}"), 1)
+
+    def test_reinstall_retains_enabled_state_but_ordinary_uninstall_disables_it(self):
+        self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1")
+        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
+        self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="0")
+        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":false}')
+        (self.home / "enabled.json").write_text('{"enabled":true}')
+        self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="")
+        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":false}')
+
+    def test_units_are_not_independently_enabled_and_follow_fpp(self):
+        for name in (SOCKET, SERVICE):
+            source = (ROOT / "online" / name).read_text()
+            self.assertIn("PartOf=fppd.service", source)
+            self.assertNotIn("WantedBy=", source)
+
+
+if __name__ == "__main__":
+    unittest.main()
