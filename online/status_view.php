@@ -1,6 +1,6 @@
 <?php
 // Public diagnostic data only; never read the credential directory.
-function jukeboxOnlineStatusView($path = '/run/fpp-jukebox-online/status.json', $now = null)
+function jukeboxOnlineStatusView($path = '/dev/shm/fpp-jukebox/online-status.json', $now = null)
 {
     $now = $now ?? time();
     $raw = @file_get_contents($path, false, null, 0, 8192);

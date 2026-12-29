@@ -1,32 +1,5 @@
 <?php
 
-define('JUKEBOX_PLUGIN', 'fpp-jukebox');
-
-define(
-    'JUKEBOX_CONFIG_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox.json'
-);
-
-define(
-    'JUKEBOX_STATS_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-stats.json'
-);
-
-define(
-    'JUKEBOX_QUEUE_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-queue'
-);
-
-define(
-    'JUKEBOX_LOCKOUT_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-lockout.json'
-);
-
-define(
-    'JUKEBOX_ADVANCE_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-advance.json'
-);
-
 function getEndpointsfppJukebox()
 {
     return array(
@@ -119,7 +92,7 @@ require_once __DIR__ . '/config/config.php';
 
 function jukeboxLoadConfig()
 {
-    return jukeboxReadConfig(JUKEBOX_CONFIG_FILE);
+    return jukeboxReadConfig(jukeboxConfigFile());
 }
 
 
@@ -1041,6 +1014,24 @@ function jukeboxFppRequest($url, $timeout = 5)
     ];
 }
 
+/** Volatile state is deliberately not persisted across device reboots. */
+function jukeboxRuntimeDirectory()
+{
+    return '/dev/shm/fpp-jukebox';
+}
+
+function jukeboxEnsureRuntimeDirectory()
+{
+    $directory = jukeboxRuntimeDirectory();
+    if (is_link($directory)) {
+        return false;
+    }
+    if (!is_dir($directory)) {
+        @mkdir($directory, 0755);
+    }
+    return !is_link($directory) && is_dir($directory) && is_writable($directory);
+}
+
 /**
  * Acquire an exclusive jukebox playback lock.
  *
@@ -1048,7 +1039,15 @@ function jukeboxFppRequest($url, $timeout = 5)
  */
 function jukeboxAcquirePlaybackLock()
 {
-    $lockFile = sys_get_temp_dir() . '/fpp-jukebox-playback.lock';
+    // On a fresh boot the RAM directory is empty. Create it on demand even
+    // on installations that do not have Jukebox Online enabled.
+    if (!is_file(jukeboxDataFile('storage-v2.ready')) || !jukeboxEnsureRuntimeDirectory()) {
+        return false;
+    }
+    $lockFile = jukeboxRuntimeDirectory() . '/playback.lock';
+    if (is_link($lockFile)) {
+        return false;
+    }
 
     $handle = @fopen($lockFile, 'c');
 
@@ -1059,6 +1058,12 @@ function jukeboxAcquirePlaybackLock()
 
     // Non-blocking exclusive lock.
     if (!flock($handle, LOCK_EX | LOCK_NB)) {
+        fclose($handle);
+        return false;
+    }
+
+    if (!is_file(jukeboxDataFile('storage-v2.ready'))) {
+        flock($handle, LOCK_UN);
         fclose($handle);
         return false;
     }
@@ -1225,7 +1230,7 @@ function jukeboxLoadStats()
 
     // A reader must not overwrite a newly recorded play by
     // initialising statistics outside the playback lock.
-    if (!file_exists(JUKEBOX_STATS_FILE)) {
+    if (!file_exists(jukeboxDataFile('stats.json'))) {
         return $defaultStats;
     }
 
@@ -1233,7 +1238,7 @@ function jukeboxLoadStats()
     $stats =
         json_decode(
             @file_get_contents(
-                JUKEBOX_STATS_FILE
+                jukeboxDataFile('stats.json')
             ) ?: '',
             true
         );
@@ -1275,7 +1280,7 @@ function jukeboxLoadStats()
  */
 function jukeboxSaveStats($stats)
 {
-    return jukeboxAtomicWriteJson(JUKEBOX_STATS_FILE, $stats);
+    return jukeboxAtomicWriteJson(jukeboxDataFile('stats.json'), $stats);
 }
 
 /**
@@ -1524,11 +1529,11 @@ function jukeboxResetStatistics()
 
 function jukeboxLoadQueue()
 {
-    if (!file_exists(JUKEBOX_QUEUE_FILE)) {
+    if (!file_exists(jukeboxDataFile('queue.json'))) {
         return array();
     }
 
-    $contents = @file_get_contents(JUKEBOX_QUEUE_FILE);
+    $contents = @file_get_contents(jukeboxDataFile('queue.json'));
     if ($contents === false) {
         return null;
     }
@@ -1553,7 +1558,7 @@ function jukeboxLoadQueue()
  */
 function jukeboxSaveQueue($queue)
 {
-    return jukeboxAtomicWriteJson(JUKEBOX_QUEUE_FILE, array_values($queue));
+    return jukeboxAtomicWriteJson(jukeboxDataFile('queue.json'), array_values($queue));
 }
 
 /** Shared atomic storage for queue, statistics and lockout snapshots. */
@@ -1565,6 +1570,18 @@ function jukeboxAtomicWriteJson($path, $value)
         return false;
     }
 
+    return jukeboxAtomicWriteContents($path, $encoded);
+}
+
+/** FPP settings preserve the whole structured configuration under one key. */
+function jukeboxSaveConfig($path, array $config)
+{
+    $encoded = json_encode((object)$config, JSON_UNESCAPED_SLASHES);
+    return $encoded !== false && jukeboxAtomicWriteContents($path, "jukeboxConfig = " . $encoded . "\n");
+}
+
+function jukeboxAtomicWriteContents($path, $encoded)
+{
     $temporary = @tempnam(dirname($path), '.jukebox-state-');
     if ($temporary === false) {
         return false;
@@ -1578,11 +1595,11 @@ function jukeboxAtomicWriteJson($path, $value)
             return false;
         }
 
-        // Match ordinary file creation permissions on the initial save,
+        // Use private permissions on initial saves,
         // and preserve the existing file's mode on subsequent updates.
         $mode = is_file($path)
             ? @fileperms($path)
-            : (0666 & ~umask());
+            : 0600;
         if ($mode !== false) {
             @chmod($temporary, $mode & 0777);
         }
@@ -1633,7 +1650,7 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
                 'message' => 'Unable to clear the old queue. Previous settings remain active.'];
         }
 
-        if (!jukeboxAtomicWriteJson($configFile, $newConfig)) {
+        if (!jukeboxSaveConfig($configFile, $newConfig)) {
             return ['success' => false, 'httpCode' => 400,
                 'message' => 'Unable to save jukebox settings.'];
         }
@@ -1829,10 +1846,10 @@ function jukeboxAdvanceIsDistinct($plan)
  */
 function jukeboxLoadAdvanceState()
 {
-    if (!file_exists(JUKEBOX_ADVANCE_FILE)) {
+    if (!file_exists(jukeboxDataFile('advance.json'))) {
         return [];
     }
-    $raw = @file_get_contents(JUKEBOX_ADVANCE_FILE);
+    $raw = @file_get_contents(jukeboxDataFile('advance.json'));
     $state = $raw === false ? null : json_decode($raw, true);
     if ($state === [] && is_array(json_decode($raw))) {
         return [];
@@ -1870,7 +1887,7 @@ function jukeboxAdvanceAdminNotice()
 
 function jukeboxSaveAdvanceState($state)
 {
-    return jukeboxAtomicWriteJson(JUKEBOX_ADVANCE_FILE, $state);
+    return jukeboxAtomicWriteJson(jukeboxDataFile('advance.json'), $state);
 }
 
 /**
@@ -2491,12 +2508,12 @@ function jukeboxClearQueueApi()
  */
 function jukeboxGetLockoutRemaining()
 {
-    if (!is_file(JUKEBOX_LOCKOUT_FILE)) {
+    if (!is_file(jukeboxRuntimeDirectory() . '/lockout.json')) {
         return 0;
     }
 
     $data = json_decode(
-        @file_get_contents(JUKEBOX_LOCKOUT_FILE),
+        @file_get_contents(jukeboxRuntimeDirectory() . '/lockout.json'),
         true
     );
 
@@ -2520,7 +2537,7 @@ function jukeboxStartSharedLockout($seconds)
         'expiresAt' => time() + $seconds
     ];
 
-    return jukeboxAtomicWriteJson(JUKEBOX_LOCKOUT_FILE, $data);
+    return jukeboxEnsureRuntimeDirectory() && jukeboxAtomicWriteJson(jukeboxRuntimeDirectory() . '/lockout.json', $data);
 }
 
 /**

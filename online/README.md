@@ -18,10 +18,13 @@ python3 -m venv online/.venv
 online/.venv/bin/pip install -r online/requirements.txt
 online/.venv/bin/python -m unittest discover -s online
 python3 tests/lifecycle_test.py
+python3 tests/storage_test.py
 ```
 
-The lifecycle tests use a temporary directory and mocked systemctl, never the
-real systemd service manager. Follow the production guide for verification on a
+The lifecycle and storage tests use temporary directories and mocked systemctl,
+never the real systemd service manager. To override the media-derived private
+data location during isolated development, set FPP_JUKEBOX_DATA_DIR to a
+private test directory (never the live controller data). Follow the production guide for verification on a
 real spare FPP. Keep pairing credentials private.
 
 ## Private LAN development (test credentials only)

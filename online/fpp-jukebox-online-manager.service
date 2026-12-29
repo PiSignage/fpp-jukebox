@@ -7,9 +7,9 @@ After=fpp-jukebox-online-manager.socket
 User=fpp
 Group=fpp
 Environment=HOME=/home/fpp
-ExecStart=/home/fpp/media/plugins/fpp-jukebox/online/.venv/bin/python /home/fpp/media/plugins/fpp-jukebox/online/manager.py
-RuntimeDirectory=fpp-jukebox-online
-RuntimeDirectoryMode=0755
+Environment="FPP_JUKEBOX_DATA_DIR=@DATA@"
+ExecStart="@BASE@/.venv/bin/python" "@BASE@/manager.py"
+ExecStopPost=/bin/rm -f /dev/shm/fpp-jukebox/online-status.json
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=full

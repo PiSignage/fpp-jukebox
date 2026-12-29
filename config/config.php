@@ -109,6 +109,25 @@ function jukeboxMergeConfig(array $saved)
     return $config;
 }
 
+/** Resolve plugin paths from FPP's active settings, not the checkout location. */
+function jukeboxMediaDirectory()
+{
+    global $settings;
+    return rtrim($settings['mediaDirectory'] ?? dirname(__DIR__, 3), '/\\');
+}
+
+function jukeboxConfigFile()
+{
+    global $settings;
+    return rtrim($settings['configDirectory'] ?? (jukeboxMediaDirectory() . '/config'), '/\\')
+        . '/plugin.fpp-jukebox';
+}
+
+function jukeboxDataFile($name)
+{
+    return jukeboxMediaDirectory() . '/plugindata/fpp-jukebox/' . $name;
+}
+
 function jukeboxReadConfig($configFile)
 {
     if (!is_file($configFile)) {
@@ -118,6 +137,15 @@ function jukeboxReadConfig($configFile)
     $contents = @file_get_contents($configFile);
     if ($contents === false) {
         return jukeboxDefaultConfig();
+    }
+
+    // FPP's plugin settings file stores a single compact JSON object. Accept
+    // legacy raw JSON as well, but all new saves use the standard key/value form.
+    if (preg_match('/^jukeboxConfig[ \t]*=[ \t]*(.+)$/m', $contents, $match)) {
+        $contents = trim($match[1]);
+        if (str_starts_with($contents, '"{') && str_ends_with($contents, '}"')) {
+            $contents = substr($contents, 1, -1);
+        }
     }
 
     $saved = json_decode($contents, true);

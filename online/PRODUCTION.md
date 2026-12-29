@@ -35,8 +35,36 @@ Online sends enabled song metadata, artwork, relevant configuration, playback an
 
 ## Upgrade, uninstall and reinstall
 
-Upgrades retain existing configuration, pairing and the connection setting. The local manager starts with FPP and stops with FPP; it is not independently enabled at boot. Updates replace the old manager and restart it only when FPP is running. Uninstall removes the manager, socket and local administration key. FPP 10.4+ Reinstall preserves the connection setting; an ordinary uninstall disables the retained pairing. Older FPP versions do not distinguish Reinstall from Uninstall, so explicitly Enable after reinstalling. Revoke on the website and forget locally before permanently retiring a controller.
-Keep backups private. Do not delete private state during routine upgrades.
+Upgrades retain existing configuration, statistics, queue, advance journal,
+pairing credentials, enabled setting and the durable remote request journal.
+The local manager starts and stops with FPP; updates replace the old manager
+without restarting FPP. The installer resolves the configured media directory
+and moves legacy data to the supported layout:
+
+- FPP settings: `<configDirectory>/plugin.fpp-jukebox` (one structured
+  `jukeboxConfig` setting).
+- Durable data: `<mediaDirectory>/plugindata/fpp-jukebox/`, including the
+  private `online/` directory. Credentials and request journals are mode 0600.
+- Volatile checks: `/dev/shm/fpp-jukebox/` (lockout, process locks and public
+  Online status). They are recreated after a reboot; the queue and advance
+  journal remain durable.
+- The separate root-controlled local administration key remains in
+  `/etc/fpp-jukebox-online/admin.key`; it is recreated on install and removed on
+  uninstall. It is not a cloud pairing token.
+
+Run an update through Plugin Manager on a spare player before deploying to a
+live show. Back up old settings and private Online state before updating; this
+is a one-way storage-format migration. If legacy data conflicts with a
+destination, migration stops without overwriting the files; investigate and
+retry rather than deleting the older pairing or request journal.
+
+FPP 10.4+ **Reinstall** keeps durable settings, play history, pairing and
+connection preferences. A normal **Uninstall** removes the plugin-owned
+configuration, data, Online credentials, RAM files, manager, socket and local
+administration key. Shared artwork and other plugins' files are not removed.
+Revoke the controller on the website before retiring it permanently.
+Older FPP versions cannot distinguish Reinstall from Uninstall: back up
+settings and private data first, and be prepared to restore or re-pair.
 
 ## Release verification
 

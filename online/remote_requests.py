@@ -1,5 +1,7 @@
 """Durable at-most-once execution and acknowledgement recovery."""
 import json
+import os
+import stat
 import sqlite3
 import time
 import uuid
@@ -44,6 +46,16 @@ def execute(db, item, play, now=time.time):
             db.execute("UPDATE requests SET result=? WHERE id=?",(json.dumps(result),ident))
 
 def journal(path):
+    # SQLite may otherwise create a world-readable database in a CLI session.
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Invalid request journal")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
     db=sqlite3.connect(path)
     db.execute("PRAGMA synchronous=FULL")
     db.execute("CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, expires INTEGER NOT NULL, result TEXT, sent INTEGER DEFAULT 0)")

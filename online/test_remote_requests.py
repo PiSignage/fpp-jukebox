@@ -4,6 +4,15 @@ from pathlib import Path
 from remote_requests import journal, execute, flush
 
 class RemoteTests(unittest.TestCase):
+    def test_journal_mode_is_private_and_legacy_mode_is_repaired(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"requests.sqlite3"
+            journal(path).close()
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            path.chmod(0o644)
+            journal(path).close()
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_restart_does_not_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/"requests.sqlite3"

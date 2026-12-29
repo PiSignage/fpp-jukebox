@@ -24,9 +24,9 @@ function json(array $data): string
 }
 
 // Keep the real playback lock inside this test's directory on every runner.
-function jukeboxTestTempDir(): string
+function jukeboxTestRuntimeDirectory(): string
 {
-    return getenv('JUKEBOX_TEST_ROOT') . '/tmp';
+    return getenv('JUKEBOX_TEST_ROOT') . '/ram';
 }
 
 function jukeboxTestTime(): int
@@ -53,11 +53,11 @@ function jukeboxTestUsleep(int $microseconds): void
 
 function jukeboxTestQueueRename(string $from, string $to): bool
 {
-    if (basename($to) === 'plugin.fpp-jukebox-queue' &&
+    if (basename($to) === 'queue.json' &&
         is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-queue-rename')) {
         return false;
     }
-    if (basename($to) === 'plugin.fpp-jukebox-advance.json' &&
+    if (basename($to) === 'advance.json' &&
         trim((string) file_get_contents($from)) === '[]' &&
         is_file(getenv('JUKEBOX_TEST_ROOT') . '/fail-advance-clear')) {
         return false;
@@ -89,7 +89,7 @@ function jukeboxTestFppResponseBarrier(): void
 
 $settings = [
     'mediaDirectory' => $root . '/media',
-    'configDirectory' => $root . '/media/config',
+    'configDirectory' => $root . '/relocated-config',
 ];
 
 require $root . '/media/plugins/fpp-jukebox/api.php';
@@ -99,7 +99,7 @@ $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 // Test-only entry point to the exact settings-save helper used by content.php.
 if ($path === $prefix . 'admin/save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $newConfig = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
-    $result = jukeboxSaveAdminConfig(JUKEBOX_CONFIG_FILE, $newConfig);
+    $result = jukeboxSaveAdminConfig(jukeboxConfigFile(), $newConfig);
     http_response_code($result['httpCode']);
     echo json($result);
     return;

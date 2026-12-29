@@ -9,8 +9,7 @@ require_once __DIR__ . '/config/config.php';
 
 $pluginName = "fpp-jukebox";
 
-$configFile = $settings['configDirectory']
-    . '/plugin.' . $pluginName . '.json';
+$configFile = jukeboxConfigFile();
 
 $config = jukeboxReadConfig($configFile);
 

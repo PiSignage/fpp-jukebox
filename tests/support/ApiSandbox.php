@@ -17,7 +17,10 @@ final class ApiSandbox
         $this->root = sys_get_temp_dir() . '/jukebox-test-' . bin2hex(random_bytes(12));
         try {
             mkdir($this->root . '/media/plugins/fpp-jukebox/config', 0700, true);
-            mkdir($this->root . '/media/config', 0700, true);
+            mkdir($this->root . '/relocated-config', 0700, true);
+            mkdir($this->root . '/media/plugindata/fpp-jukebox', 0700, true);
+            mkdir($this->root . '/ram', 0700, true);
+            file_put_contents($this->root . '/media/plugindata/fpp-jukebox/storage-v2.ready', "2\n");
             mkdir($this->root . '/tmp', 0700, true);
             $this->setClock('2026-12-15T18:00:00+00:00');
             $this->scriptFpp([]);
@@ -58,7 +61,7 @@ final class ApiSandbox
         // Explicitly resolve the lock inside this sandbox. PHP's command-line
         // sys_temp_dir setting is not reliable for all Windows runner paths.
         // Keep fopen/flock unchanged: both workers still use a real file lock.
-        $adapted = str_replace('sys_get_temp_dir()', 'jukeboxTestTempDir()', $adapted, $lockPathCount);
+        $adapted = str_replace("'/dev/shm/fpp-jukebox'", 'jukeboxTestRuntimeDirectory()', $adapted, $lockPathCount);
         if ($lockPathCount !== 1) {
             throw new RuntimeException('Cannot isolate the playback lock path');
         }
@@ -80,7 +83,7 @@ final class ApiSandbox
 
     public function playbackLockFile(): string
     {
-        return $this->root . '/tmp/fpp-jukebox-playback.lock';
+        return $this->root . '/ram/playback.lock';
     }
 
     public function apiLog(): string
@@ -97,36 +100,36 @@ final class ApiSandbox
 
     public function config(array $config): void
     {
-        $this->writeJson('media/config/plugin.fpp-jukebox.json', $config);
+        $this->rawConfig('jukeboxConfig = ' . json_encode((object)$config, JSON_THROW_ON_ERROR) . "\n");
     }
 
     public function rawConfig(string $contents): void
     {
-        if (file_put_contents($this->root . '/media/config/plugin.fpp-jukebox.json', $contents, LOCK_EX) === false) {
+        if (file_put_contents($this->root . '/relocated-config/plugin.fpp-jukebox', $contents, LOCK_EX) === false) {
             throw new RuntimeException('Unable to write raw config');
         }
     }
 
     public function readRawConfig(): string
     {
-        return file_get_contents($this->root . '/media/config/plugin.fpp-jukebox.json');
+        return file_get_contents($this->root . '/relocated-config/plugin.fpp-jukebox');
     }
 
     public function queue(array $queue): void
     {
-        $this->writeJson('media/config/plugin.fpp-jukebox-queue', $queue);
+        $this->writeJson('media/plugindata/fpp-jukebox/queue.json', $queue);
     }
 
     public function rawQueue(string $contents): void
     {
-        if (file_put_contents($this->root . '/media/config/plugin.fpp-jukebox-queue', $contents, LOCK_EX) === false) {
+        if (file_put_contents($this->root . '/media/plugindata/fpp-jukebox/queue.json', $contents, LOCK_EX) === false) {
             throw new RuntimeException('Unable to write raw queue fixture');
         }
     }
 
     public function readRawQueue(): string
     {
-        return file_get_contents($this->root . '/media/config/plugin.fpp-jukebox-queue');
+        return file_get_contents($this->root . '/media/plugindata/fpp-jukebox/queue.json');
     }
 
     public function failQueueRename(bool $fail): void
@@ -149,9 +152,19 @@ final class ApiSandbox
         }
     }
 
+    public function stateFile(string $name): string
+    {
+        return $this->root . '/media/plugindata/fpp-jukebox/' . $name;
+    }
+
+    public function runtimeFile(string $name): string
+    {
+        return $this->root . '/ram/' . $name;
+    }
+
     public function rawAdvanceState(string $contents): void
     {
-        file_put_contents($this->root . '/media/config/plugin.fpp-jukebox-advance.json', $contents);
+        file_put_contents($this->root . '/media/plugindata/fpp-jukebox/advance.json', $contents);
     }
 
     public function scriptFpp(array $steps): void

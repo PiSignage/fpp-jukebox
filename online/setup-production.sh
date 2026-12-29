@@ -43,5 +43,6 @@ else:
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 PY
-runuser -u fpp -- "$base/.venv/bin/python" "$base/manager.py" provision-automatic
+. "$base/../scripts/paths.sh"
+runuser -u fpp -- env FPP_JUKEBOX_DATA_DIR="$JUKEBOX_DATA_DIR" "$base/.venv/bin/python" "$base/manager.py" provision-automatic
 bash "$base/install-manager.sh"

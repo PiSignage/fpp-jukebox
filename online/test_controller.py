@@ -31,6 +31,22 @@ class ControllerTests(unittest.TestCase):
     def test_video_exact(self):
         self.assertIsNone(playback({"contentType":"video"},{"playing":True,"contentFilename":"a"},[{"id":"a.fseq"}],[])["current"])
 
+    def test_status_is_recreated_in_ram_with_sanitised_data(self):
+        import controller
+        import tempfile
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            status = Path(directory) / "ram" / "online-status.json"
+            with patch.object(controller, "PUBLIC_STATUS", status):
+                controller.publish_status({"state":"synced", "token":"test-secret"})
+                saved = json.loads(status.read_text())
+                self.assertEqual(saved["state"], "synced")
+                self.assertNotIn("token", saved)
+                self.assertEqual(status.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(status.parent.stat().st_mode & 0o777, 0o755)
+
     def test_atomic_private_save_ignores_old_temporary_symlink(self):
         import controller
         import tempfile

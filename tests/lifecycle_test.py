@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -23,22 +24,40 @@ class LifecycleTests(unittest.TestCase):
         self.bin.mkdir()
         self.online = self.root / "online"
         self.online.mkdir()
-        self.home = self.root / "home/fpp/.fpp-jukebox-online"
+        self.fpp_home = self.root / "home/fpp"
+        self.fpp_home.mkdir(parents=True)
+        self.media = self.root / "relocated media %"
+        self.config = self.root / "custom config"
+        self.config.mkdir()
+        self.ram = self.root / "ram"
+        self.ram.mkdir()
+        self.data = self.media / "plugindata/fpp-jukebox"
+        self.home = self.data / "online"
         self.home.mkdir(parents=True)
         (self.home / "manager.json").write_text("{}")
         (self.home / "enabled.json").write_text('{"enabled":true}')
+        (self.data / "storage-v2.ready").write_text("2\n")
+        (self.config / "plugin.fpp-jukebox").write_text('jukeboxConfig = {"title":"Jukebox"}\n')
+        self.fppdir = self.root / "fpp"
+        (self.fppdir / "scripts").mkdir(parents=True)
+        (self.fppdir / "scripts/common").write_text(
+            "MEDIADIR="+shlex.quote(str(self.media))+"\nCFGDIR="+shlex.quote(str(self.config))+"\n")
         python = self.online / ".venv/bin/python"
         python.parent.mkdir(parents=True)
         python.write_text("#!/bin/bash\nexit 0\n")
         python.chmod(0o755)
         for name in (SOCKET, SERVICE):
             shutil.copyfile(ROOT / "online" / name, self.online / name)
+        self.script("scripts/paths.sh")
+        self.script("scripts/storage.py")
+        self.script("online/render-service.py")
         self.script("online/stop-manager.sh")
         self.script("online/remove-manager.sh")
         self.trace = self.root / "trace"
         self.trace.touch()
         self.env = dict(os.environ, PATH=str(self.bin)+":"+os.environ["PATH"],
-                        TRACE=str(self.trace), UNITS=str(self.units), FPP_ACTIVE="1")
+                        TRACE=str(self.trace), UNITS=str(self.units), FPP_ACTIVE="1",
+                        HOME=str(self.fpp_home), FPPDIR=str(self.fppdir))
         self.mock("id", 'echo 0')
         self.mock("runuser", 'shift 3; exec "$@"')
         self.mock("systemctl", r'''
@@ -62,7 +81,9 @@ esac
         target = directory / source.name
         # Adapt only the sandbox copy's absolute host paths, as in ApiSandbox.
         target.write_text(source.read_text().replace("/etc/", str(self.etc)+"/")
-                          .replace("/home/fpp/", str(self.root / "home/fpp")+"/"))
+                          .replace("/home/fpp/", str(self.fpp_home)+"/")
+                          .replace("/dev/shm/fpp-jukebox", str(self.ram))
+                          .replace("/tmp/fpp-jukebox-playback.lock", str(self.root / "old.lock")))
         return target
 
     def run_script(self, name, **env):
@@ -71,6 +92,23 @@ esac
 
     def calls(self):
         return self.trace.read_text().splitlines()
+
+    def test_full_installer_initialises_relocated_storage_before_online_setup(self):
+        shutil.rmtree(self.data)
+        (self.config / "plugin.fpp-jukebox").unlink()
+        bundled = self.root / "config"
+        bundled.mkdir()
+        shutil.copyfile(ROOT / "config/fpp-jukebox.json.example", bundled / "fpp-jukebox.json.example")
+        self.mock("chown", "exit 0")
+        # Stub the optional dependency/provisioning phase (tested separately).
+        # The actual installer and storage migration still run.
+        (self.online / "setup-production.sh").write_text(
+            '#!/bin/bash\ntest -f '+shlex.quote(str(self.data / "storage-v2.ready"))+'\n')
+        self.run_script("scripts/fpp_install.sh")
+        self.assertTrue((self.data / "storage-v2.ready").exists())
+        self.assertTrue((self.data / "stats.json").exists())
+        self.assertTrue((self.config / "plugin.fpp-jukebox").read_text().startswith("jukeboxConfig = "))
+        self.assertFalse((self.root / "old.lock").exists())
 
     def test_fresh_install_only_starts_when_fpp_running(self):
         self.run_script("online/install-manager.sh", FPP_ACTIVE="0")
@@ -130,14 +168,27 @@ esac
         self.assertIn(f"stop {SOCKET}", self.calls())
         self.assertEqual(self.calls().count(f"stop {SOCKET}"), 1)
 
-    def test_reinstall_retains_enabled_state_but_ordinary_uninstall_disables_it(self):
+    def test_reinstall_retains_enabled_state_but_ordinary_uninstall_removes_it(self):
         self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1")
         self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
+        self.assertTrue((self.config / "plugin.fpp-jukebox").exists())
         self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="0")
-        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":false}')
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.ram.exists())
+        self.assertFalse((self.config / "plugin.fpp-jukebox").exists())
+        self.home.mkdir(parents=True)
         (self.home / "enabled.json").write_text('{"enabled":true}')
         self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="")
-        self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":false}')
+        self.assertFalse(self.data.exists())
+
+    def test_relocated_systemd_paths_are_rendered(self):
+        self.run_script("online/install-manager.sh")
+        unit = (self.units / SERVICE).read_text()
+        escaped_data = str(self.data).replace("%", "%%")
+        self.assertIn('Environment="FPP_JUKEBOX_DATA_DIR='+escaped_data+'"', unit)
+        self.assertIn('ExecStart="'+str(self.online)+'/.venv/bin/python"', unit)
+        self.assertNotIn("@DATA@", unit)
+        self.assertNotIn("@BASE@", unit)
 
     def test_units_are_not_independently_enabled_and_follow_fpp(self):
         for name in (SOCKET, SERVICE):

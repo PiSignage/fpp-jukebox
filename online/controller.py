@@ -5,6 +5,7 @@ import base64
 import getpass
 import fcntl
 import signal
+import stat
 from remote_requests import cycle
 import hashlib
 import ipaddress
@@ -26,9 +27,16 @@ class NoRedirectConnect(connect):
         return exc
 
 LOCAL = "http://127.0.0.1/api/plugin/fpp-jukebox"
-STATE = Path.home() / ".fpp-jukebox-online"
+def default_data_directory():
+    # A developer checkout may not be under FPP's plugins directory. The
+    # installed service always receives the actual media-derived directory.
+    plugin = Path(__file__).resolve().parent.parent
+    media = plugin.parent.parent if plugin.parent.name == "plugins" else Path.home() / "media"
+    return media / "plugindata" / "fpp-jukebox"
+
+STATE = Path(os.environ.get("FPP_JUKEBOX_DATA_DIR", str(default_data_directory()))) / "online"
 MAX_IMAGE = 512 * 1024
-PUBLIC_STATUS = Path('/run/fpp-jukebox-online/status.json')
+PUBLIC_STATUS = Path('/dev/shm/fpp-jukebox/online-status.json')
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -66,9 +74,15 @@ def websocket_target(origin, ws, development=False):
         raise ValueError("WSS required")
     return f"{scheme}://{host}:{port}/app/{quote(ws['key'],safe='')}?protocol=7&client=python&version=1.0"
 
+def ensure_directory(path, mode):
+    path.mkdir(mode=mode, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise RuntimeError("Unsafe Jukebox directory")
+    path.chmod(mode)
+
 def save(name, data):
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(STATE, 0o700)
+    ensure_directory(STATE, 0o700)
     fd, filename = tempfile.mkstemp(prefix="."+name+".", dir=STATE)
     tmp = Path(filename)
     try:
@@ -89,15 +103,15 @@ def safe_error(exc):
 def publish_status(status):
     safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors","sync_done","sync_total","sync_phase") if k in status}
     safe["updated_at"] = int(time.time())
-    if PUBLIC_STATUS.parent.is_dir():
-        with tempfile.NamedTemporaryFile(mode="w", dir=PUBLIC_STATUS.parent, delete=False) as stream:
-            tmp = Path(stream.name)
-            json.dump(safe, stream)
-        try:
-            tmp.chmod(0o644)
-            os.replace(tmp, PUBLIC_STATUS)
-        finally:
-            tmp.unlink(missing_ok=True)
+    ensure_directory(PUBLIC_STATUS.parent, 0o755)
+    with tempfile.NamedTemporaryFile(mode="w", dir=PUBLIC_STATUS.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        json.dump(safe, stream)
+    try:
+        tmp.chmod(0o644)
+        os.replace(tmp, PUBLIC_STATUS)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def load(name):
     return json.loads((STATE / name).read_text())
@@ -380,8 +394,11 @@ def main():
         save("credentials.json",credentials)
         print("Paired.")
     elif args.command=="run":
-        STATE.mkdir(mode=0o700,exist_ok=True)
-        with (STATE/"controller.lock").open("a") as lock:
+        ensure_directory(STATE, 0o700)
+        ensure_directory(PUBLIC_STATUS.parent, 0o755)
+        fd = os.open(PUBLIC_STATUS.parent / "controller.lock",
+                     os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             asyncio.run(run())
     elif args.command=="status": print(json.dumps(json.loads(PUBLIC_STATUS.read_text()),indent=2))

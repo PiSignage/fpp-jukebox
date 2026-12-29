@@ -92,6 +92,41 @@ final class HarnessTest extends TestCase
         self::assertSame([], $this->sandbox->requests());
     }
 
+    public function testAdminSaveWritesNativePluginSettingsAndPreservesStructuredValues(): void
+    {
+        $config = ['title' => "A \"quoted\" show\nTitle", 'enabled' => true,
+            'queueEnabled' => false, 'qrcode' => ['url' => 'https://example.test/?key=a=b'],
+            'futureSetting' => ['nested' => [1, 2]]];
+        $response = $this->sandbox->request('admin/save', 'POST', $config);
+        self::assertSame(200, $response['status'], $this->sandbox->apiLog());
+        self::assertTrue($response['body']['success']);
+        $raw = $this->sandbox->readRawConfig();
+        self::assertStringStartsWith('jukeboxConfig = ', $raw);
+        self::assertSame($config, json_decode(substr($raw, strlen('jukeboxConfig = ')), true));
+        self::assertSame($config['title'], $this->sandbox->request('config')['body']['config']['title']);
+    }
+
+    public function testRamIsRecreatedWithoutDiscardingDurableQueueAfterReboot(): void
+    {
+        $this->sandbox->queue([['sequence' => 'Smoke-Test', 'title' => 'Smoke Test', 'artwork' => '']]);
+        $ram = dirname($this->sandbox->playbackLockFile());
+        self::assertTrue(rmdir($ram), 'Simulate an empty temporary filesystem after reboot');
+        self::assertSame(1, $this->sandbox->request('queue')['body']['queueLength']);
+        self::assertSame(200, $this->sandbox->request('queue/clear', 'POST')['status']);
+        self::assertFileExists($this->sandbox->playbackLockFile());
+        self::assertFileExists($this->sandbox->stateFile('queue.json'));
+        self::assertSame(0, $this->sandbox->request('queue')['body']['queueLength']);
+    }
+
+    public function testIncompleteMigrationRefusesPlaybackMutations(): void
+    {
+        $this->sandbox->queue([['sequence' => 'Smoke-Test', 'title' => 'Smoke Test', 'artwork' => '']]);
+        unlink($this->sandbox->stateFile('storage-v2.ready'));
+        $response = $this->sandbox->request('queue/clear', 'POST');
+        self::assertSame(503, $response['status']);
+        self::assertSame(1, $this->sandbox->request('queue')['body']['queueLength']);
+    }
+
     public function testDirectPlaybackCallsMockAndRecordsPlay(): void
     {
         $this->sandbox->config(['enabled' => true, 'queueEnabled' => false,
@@ -108,6 +143,8 @@ final class HarnessTest extends TestCase
         self::assertTrue($result['body']['success']);
         self::assertSame('Smoke-Test', $result['body']['sequence']);
         self::assertSame(1, $this->sandbox->request('statistics')['body']['totalPlays']);
+        self::assertFileExists($this->sandbox->stateFile('stats.json'));
+        self::assertFileExists($this->sandbox->runtimeFile('lockout.json'));
         self::assertSame([
             ['method' => 'GET', 'path' => '/api/playlist/Smoke-Test.fseq/start'],
             ['method' => 'GET', 'path' => '/api/fppd/status'],

@@ -18,12 +18,13 @@ log "=== Jukebox uninstall started ==="
 # interrupted installation. Re-running this command is safe.
 bash "$PLUGIN_DIR/online/remove-manager.sh"
 
-# The separate storage-migration stage will handle legacy private state.
-# Retain existing show configuration and pairing for now, but do not leave
-# the Online controller enabled after a genuine removal.
-if [[ "${FPP_PLUGIN_REINSTALL:-0}" != "1" && -d /home/fpp/.fpp-jukebox-online ]]; then
-    runuser -u fpp -- python3 -c 'import os,tempfile; from pathlib import Path; p=Path("/home/fpp/.fpp-jukebox-online"); fd,name=tempfile.mkstemp(dir=p); os.write(fd,b"{\"enabled\":false}"); os.close(fd); os.replace(name,p/"enabled.json")'
+. "$PLUGIN_DIR/scripts/paths.sh"
+reinstall=()
+if [[ "${FPP_PLUGIN_REINSTALL:-0}" == "1" ]]; then
+    reinstall=(--reinstall)
 fi
+runuser -u fpp -- python3 "$PLUGIN_DIR/scripts/storage.py" uninstall \
+    "$JUKEBOX_MEDIA_DIR" "$JUKEBOX_CONFIG_DIR" "$JUKEBOX_RAM_DIR" "${reinstall[@]}"
 
-# Never remove the generic shared placeholder: ownership cannot be established.
-log "=== Jukebox uninstall complete. Config and media left in place. ==="
+# Never remove the generic shared placeholder or user-selected artwork.
+log "=== Jukebox uninstall complete ==="

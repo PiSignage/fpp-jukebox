@@ -80,7 +80,7 @@ jobs:
       - name: Check native FPP hook permissions and shell syntax
         run: |
           set -euo pipefail
-          for hook in scripts/fpp_install.sh scripts/fpp_uninstall.sh scripts/postStart.sh scripts/preStop.sh; do
+          for hook in scripts/fpp_install.sh scripts/fpp_uninstall.sh scripts/postStart.sh scripts/preStop.sh scripts/paths.sh; do
             test "$(git ls-files -s "$hook" | cut -d ' ' -f 1)" = 100755
             test -x "$hook"
             bash -n "$hook"
@@ -91,4 +91,6 @@ jobs:
             bash -n "$script"
           done
       - name: Exercise isolated Online lifecycle and cleanup
-        run: python3 tests/lifecycle_test.py
+        run: |
+          python3 tests/lifecycle_test.py
+          python3 tests/storage_test.py
