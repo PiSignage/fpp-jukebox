@@ -75,6 +75,28 @@ echo "$*" >> "$TRACE"
 case "$1" in
     cat) test -f "$UNITS/$2";;
     is-active) test "$FPP_ACTIVE" = 1;;
+    is-enabled)
+        if [[ "$2" == "fpp-jukebox-online.service" ]]; then
+            echo "${LEGACY_STATE:-enabled}"
+        elif [[ "$2" == "fpp-jukebox-online-manager.socket" ]]; then
+            echo "${SOCKET_STATE:-static}"
+        else
+            echo "${MANAGER_STATE:-static}"
+        fi
+        # Some systemd versions return nonzero for non-enabled units.
+        exit 1;;
+    disable)
+        # Disable only actual enablement, not the static manager/socket.
+        if [[ "$2" == "--runtime" ]]; then
+            test "$3" = fpp-jukebox-online-manager.socket
+        else
+            case "$2" in
+                fpp-jukebox-online.service) test "${LEGACY_STATE:-enabled}" = enabled;;
+                fpp-jukebox-online-manager.service) test "$MANAGER_STATE" = enabled;;
+                fpp-jukebox-online-manager.socket) test "$SOCKET_STATE" = enabled;;
+                *) exit 1;;
+            esac
+        fi;;
     *) exit 0;;
 esac
 ''')
@@ -144,8 +166,38 @@ esac
                         calls.index("daemon-reload"))
         self.assertLess(calls.index("daemon-reload"), calls.index(f"start {SOCKET} {SERVICE}"))
         self.assertFalse((self.units / LEGACY).exists())
+        self.assertIn(f"disable {LEGACY}", calls)
+        self.assertNotIn(f"disable {SOCKET}", calls)
+        self.assertNotIn(f"disable {SERVICE}", calls)
         self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
         self.assertFalse(any(line.startswith("enable ") for line in calls))
+
+    def test_static_units_are_stopped_without_disable_warning(self):
+        for name in (SOCKET, SERVICE):
+            (self.units / name).touch()
+        self.run_script("online/stop-manager.sh")
+        calls = self.calls()
+        self.assertIn(f"stop {SOCKET} {SERVICE}", calls)
+        self.assertIn(f"is-enabled {SOCKET}", calls)
+        self.assertIn(f"is-enabled {SERVICE}", calls)
+        self.assertFalse(any(line.startswith("disable ") for line in calls))
+
+    def test_older_independently_enabled_manager_and_socket_are_disabled(self):
+        for name in (SOCKET, SERVICE):
+            (self.units / name).touch()
+        self.run_script("online/stop-manager.sh", SOCKET_STATE="enabled",
+                        MANAGER_STATE="enabled")
+        self.assertEqual([f"disable {SOCKET}", f"disable {SERVICE}"],
+                         [line for line in self.calls() if line.startswith("disable ")])
+
+    def test_runtime_enablement_is_removed_but_disabled_unit_is_skipped(self):
+        for name in (SOCKET, SERVICE, LEGACY):
+            (self.units / name).touch()
+        self.run_script("online/stop-manager.sh", SOCKET_STATE="enabled-runtime",
+                        MANAGER_STATE="static", LEGACY_STATE="disabled")
+        calls = self.calls()
+        self.assertEqual([f"disable --runtime {SOCKET}"],
+                         [line for line in calls if line.startswith("disable ")])
 
     def test_failed_upgrade_removes_old_units_instead_of_leaving_old_manager(self):
         for name in (SOCKET, SERVICE):

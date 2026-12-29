@@ -11,6 +11,13 @@ if (( ${#units[@]} )); then
     # One transaction prevents socket activation during teardown.
     systemctl stop "${units[@]}"
     for unit in "${units[@]}"; do
-        systemctl disable "$unit"
+        # The current manager and socket intentionally have no [Install]
+        # section. Only remove actual legacy boot enablement; attempting to
+        # disable static units prints a misleading warning.
+        state="$(systemctl is-enabled "$unit" 2>/dev/null)" || true
+        case "$state" in
+            enabled|linked) systemctl disable "$unit";;
+            enabled-runtime|linked-runtime) systemctl disable --runtime "$unit";;
+        esac
     done
 fi
