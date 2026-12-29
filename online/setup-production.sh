@@ -9,9 +9,7 @@ bash "$base/stop-manager.sh"
 # On failure remove stale service definitions; retain the private pairing for a
 # later retry. Local playback remains independent of optional Online setup.
 trap 'rc=$?; if (( rc != 0 )); then bash "$base/remove-manager.sh" || true; fi' EXIT
-if ! runuser -u fpp -- "$base/.venv/bin/python" -c 'import websockets, PIL' >/dev/null 2>&1; then
-    bash "$base/prepare-dependencies.sh"
-fi
+bash "$base/prepare-dependencies.sh"
 # Root-controlled directory outside the web root. PHP and manager can read the
 # credential; it is never returned to the browser.
 python3 - <<'PY'
@@ -44,5 +42,5 @@ else:
         if os.path.exists(tmp): os.unlink(tmp)
 PY
 . "$base/../scripts/paths.sh"
-runuser -u fpp -- env FPP_JUKEBOX_DATA_DIR="$JUKEBOX_DATA_DIR" "$base/.venv/bin/python" "$base/manager.py" provision-automatic
+runuser -u fpp -- env FPP_JUKEBOX_DATA_DIR="$JUKEBOX_DATA_DIR" /usr/bin/python3 "$base/manager.py" provision-automatic
 bash "$base/install-manager.sh"

@@ -6,6 +6,7 @@ import getpass
 import fcntl
 import signal
 import stat
+import sys
 from remote_requests import cycle
 import hashlib
 import ipaddress
@@ -20,11 +21,8 @@ import urllib.error
 from urllib.parse import urlsplit, unquote, quote
 from io import BytesIO
 from PIL import Image
-from websockets.asyncio.client import connect
-
-class NoRedirectConnect(connect):
-    def process_redirect(self, exc):
-        return exc
+from websocket_client import connect_without_redirect
+from plugin_log import LOG, configure, failure, safe_error
 
 LOCAL = "http://127.0.0.1/api/plugin/fpp-jukebox"
 def default_data_directory():
@@ -93,12 +91,6 @@ def save(name, data):
         os.replace(tmp, STATE / name)
     finally:
         tmp.unlink(missing_ok=True)
-
-def safe_error(exc):
-    # Never log response bodies, URLs, headers or credentials.
-    if isinstance(exc, urllib.error.HTTPError):
-        return "HTTP " + str(exc.code)
-    return type(exc).__name__
 
 def publish_status(status):
     safe = {k: status[k] for k in ("state","websocket","last_sync","error","song_count","artwork_errors","sync_done","sync_total","sync_phase") if k in status}
@@ -250,7 +242,7 @@ def sync_artwork(cloud, songs, hashes, progress=lambda done,total: None):
         except (OSError,ValueError) as exc:
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 401: raise
             errors += 1
-            print("Artwork sync failed:",safe_error(exc),flush=True)
+            failure("Artwork sync failed", exc)
     progress(len(songs),len(songs))
     return errors
 
@@ -259,7 +251,7 @@ async def websocket(cloud, status, wake):
         try:
             ws=await asyncio.to_thread(cloud.call,"GET","/websocket")
             target=websocket_target(cloud.origin, ws, cloud.development)
-            async with NoRedirectConnect(target,open_timeout=10,close_timeout=2,ping_interval=20,ping_timeout=20,max_size=65536,proxy=None) as socket:
+            async with connect_without_redirect(target,open_timeout=10,close_timeout=2,ping_interval=20,ping_timeout=20,max_size=65536) as socket:
                 async for raw in socket:
                     event=json.loads(raw)
                     name=event.get("event")
@@ -268,6 +260,8 @@ async def websocket(cloud, status, wake):
                         auth=await asyncio.to_thread(cloud.call,"POST","/websocket/auth",{"socket_id":data["socket_id"],"channel_name":ws["channel"]})
                         await socket.send(json.dumps({"event":"pusher:subscribe","data":{"channel":ws["channel"],"auth":auth["auth"]}}))
                     elif name=="pusher_internal:subscription_succeeded" and event.get("channel")==ws["channel"]:
+                        if status["websocket"] != "subscribed":
+                            LOG.info("WebSocket subscribed")
                         status["websocket"]="subscribed"
                         wake.set()
                     elif name=="pusher:ping":
@@ -276,7 +270,7 @@ async def websocket(cloud, status, wake):
                     elif name=="song.requested" and event.get("channel")==ws["channel"]:
                         wake.set()
         except asyncio.CancelledError: raise
-        except Exception: pass
+        except Exception as exc: failure("WebSocket connection failed", exc)
         finally: status["websocket"]="disconnected"
         await asyncio.sleep(5)
 
@@ -287,7 +281,7 @@ async def remote_worker(cloud,wake,status):
             await asyncio.to_thread(cycle,cloud,STATE/"requests.sqlite3",
                                     lambda sequence: request(LOCAL+"/play","POST",{"sequence":sequence}))
         except Exception as exc:
-            print("Remote request cycle:",safe_error(exc),flush=True)
+            failure("Remote request cycle failed", exc)
         try:
             await asyncio.wait_for(wake.wait(),timeout=10 if status.get("websocket")=="subscribed" else 2)
         except asyncio.TimeoutError:
@@ -303,8 +297,8 @@ async def queue_worker():
                 queue=await asyncio.to_thread(local,"/queue")
                 if queue.get("queue"):
                     await asyncio.to_thread(request,LOCAL+"/queue/next","POST",{})
-        except Exception:
-            pass
+        except Exception as exc:
+            failure("Queue maintenance failed", exc)
         await asyncio.sleep(1)
 
 async def run():
@@ -359,11 +353,13 @@ async def run():
                 status.update(state="synced",last_sync=int(time.time()))
                 status.pop("error",None)
             except urllib.error.HTTPError as exc:
+                failure("Online synchronisation failed", exc)
                 status.update(state="error",error=f"HTTP {exc.code}")
                 if exc.code==401:
                     status["state"]="authentication_failed"
                     break
             except Exception as exc:
+                failure("Online synchronisation failed", exc)
                 status.update(state="error",error=safe_error(exc))
             publish_status(status)
             try:
@@ -394,6 +390,8 @@ def main():
         save("credentials.json",credentials)
         print("Paired.")
     elif args.command=="run":
+        configure(STATE.parent)
+        LOG.info("Online controller starting")
         ensure_directory(STATE, 0o700)
         ensure_directory(PUBLIC_STATUS.parent, 0o755)
         fd = os.open(PUBLIC_STATUS.parent / "controller.lock",
@@ -408,5 +406,8 @@ if __name__=="__main__":
     try: main()
     except KeyboardInterrupt: pass
     except Exception as exc:
-        print("Controller failed:",safe_error(exc))
+        if sys.argv[1:2] == ["run"]:
+            failure("Controller failed", exc)
+        else:
+            print("Controller failed:",safe_error(exc))
         raise SystemExit(1)

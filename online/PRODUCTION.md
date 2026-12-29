@@ -69,3 +69,24 @@ settings and private data first, and be prepared to restore or re-pair.
 ## Release verification
 
 On a test FPP: verify clean-state installation, Not paired with idle manager, code-only pairing, sync, local and remote requests, CSRF rejection, native password protection, outage recovery, revocation, uninstall and reinstall. Check that both lifecycle hooks are executable and that Donate remains unaffected. Do not perform destructive tests on the live display.
+
+## Dependencies and logs
+
+FPP 10 and newer install the required Debian packages (`python3-pil` and
+`python3-websockets`) from the plugin's dependency declaration. For FPP 8/9,
+which do not process this declaration, the installer checks the system Python
+imports and installs only missing packages. The Online manager and controller
+use the system Python; no production virtual environment or pip installation
+is needed. An older unused virtual environment is not automatically deleted.
+The developer-only requirements file is not used by the FPP installer.
+If dependency setup fails, local Jukebox remains installed; resolve the
+package problem and rerun setup. Uninstall does not directly remove shared
+Python packages.
+
+Find the single plugin log in FPP's log viewer or in
+`<logDirectory>/plugin-fpp-jukebox.log`. Install/uninstall diagnostics, local
+playback failures and Online connection/manager events append to this file.
+FPP controls its rotation; uninstall leaves the log available for diagnosis.
+The log intentionally omits song names, request URLs, response bodies, pairing
+codes and tokens. Repeated Online error messages are rate-limited. The
+Online status screen continues to show connection and synchronisation state.

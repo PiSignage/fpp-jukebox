@@ -45,5 +45,11 @@
         ],
         "closedCode": false,
         "other": "none"
+    },
+    "dependencies": {
+        "packages": [
+            "python3-pil",
+            "python3-websockets"
+        ]
     }
 }

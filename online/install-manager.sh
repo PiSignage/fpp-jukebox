@@ -3,10 +3,9 @@
 set -euo pipefail
 base="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 test "$(id -u)" = 0
-test -x "$base/.venv/bin/python"
 . "$base/../scripts/paths.sh"
 test -f "$JUKEBOX_DATA_DIR/online/manager.json"
-runuser -u fpp -- "$base/.venv/bin/python" -c 'import websockets, PIL'
+runuser -u fpp -- /usr/bin/python3 "$base/check-dependencies.py"
 
 # Stop older units and remove any independent boot enablement first.
 bash "$base/stop-manager.sh"
@@ -15,7 +14,7 @@ install -m 0644 "$base/fpp-jukebox-online-manager.socket" /etc/systemd/system/
 # Render the actual relocated path into a root-owned service definition.
 unit="$(mktemp)"
 trap 'rm -f "$unit"' EXIT
-python3 "$base/render-service.py" "$base" "$JUKEBOX_DATA_DIR" "$unit"
+python3 "$base/render-service.py" "$base" "$JUKEBOX_DATA_DIR" "$JUKEBOX_LOG_DIR" "$unit"
 install -m 0644 "$unit" /etc/systemd/system/fpp-jukebox-online-manager.service
 systemctl daemon-reload
 # FPP's postStart hook handles boot/restart. When installing or updating on

@@ -7,9 +7,8 @@ set -e
 PLUGIN_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 PLUGIN_NAME="fpp-jukebox"
 
-log() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
-}
+. "$PLUGIN_DIR/scripts/paths.sh"
+. "$PLUGIN_DIR/scripts/logging.sh"
 
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then log "Jukebox uninstall failed (exit $rc)"; fi' EXIT
 log "=== Jukebox uninstall started ==="
@@ -18,7 +17,6 @@ log "=== Jukebox uninstall started ==="
 # interrupted installation. Re-running this command is safe.
 bash "$PLUGIN_DIR/online/remove-manager.sh"
 
-. "$PLUGIN_DIR/scripts/paths.sh"
 reinstall=()
 if [[ "${FPP_PLUGIN_REINSTALL:-0}" == "1" ]]; then
     reinstall=(--reinstall)

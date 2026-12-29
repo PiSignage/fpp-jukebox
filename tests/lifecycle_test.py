@@ -27,6 +27,7 @@ class LifecycleTests(unittest.TestCase):
         self.fpp_home = self.root / "home/fpp"
         self.fpp_home.mkdir(parents=True)
         self.media = self.root / "relocated media %"
+        self.logs = self.root / "custom logs %"
         self.config = self.root / "custom config"
         self.config.mkdir()
         self.ram = self.root / "ram"
@@ -41,14 +42,12 @@ class LifecycleTests(unittest.TestCase):
         self.fppdir = self.root / "fpp"
         (self.fppdir / "scripts").mkdir(parents=True)
         (self.fppdir / "scripts/common").write_text(
-            "MEDIADIR="+shlex.quote(str(self.media))+"\nCFGDIR="+shlex.quote(str(self.config))+"\n")
-        python = self.online / ".venv/bin/python"
-        python.parent.mkdir(parents=True)
-        python.write_text("#!/bin/bash\nexit 0\n")
-        python.chmod(0o755)
+            "MEDIADIR="+shlex.quote(str(self.media))+"\nCFGDIR="+shlex.quote(str(self.config))+"\nLOGDIR="+shlex.quote(str(self.logs))+"\n")
         for name in (SOCKET, SERVICE):
             shutil.copyfile(ROOT / "online" / name, self.online / name)
         self.script("scripts/paths.sh")
+        self.script("scripts/logging.sh")
+        self.script("online/check-dependencies.py")
         self.script("scripts/storage.py")
         self.script("online/render-service.py")
         self.script("online/stop-manager.sh")
@@ -59,7 +58,18 @@ class LifecycleTests(unittest.TestCase):
                         TRACE=str(self.trace), UNITS=str(self.units), FPP_ACTIVE="1",
                         HOME=str(self.fpp_home), FPPDIR=str(self.fppdir))
         self.mock("id", 'echo 0')
-        self.mock("runuser", 'shift 3; exec "$@"')
+        self.mock("runuser", r'''shift 3
+if [[ "$1" == /usr/bin/python3 && "$2" == */check-dependencies.py ]]; then
+    if [[ -n "$DEPS_MISSING" && ( "$DEPS_MISSING" == all || "$DEPS_MISSING" == "$3" || -z "$3" ) ]]; then
+        test -f "$TRACE.installed"
+        exit $?
+    fi
+    exit 0
+fi
+exec "$@"''')
+        self.mock("apt-get", r'''echo "apt-get $*" >> "$TRACE"
+test "$APT_FAIL" != 1 || exit 1
+if [[ "$*" == *" install "* ]]; then touch "$TRACE.installed"; fi''')
         self.mock("systemctl", r'''
 echo "$*" >> "$TRACE"
 case "$1" in
@@ -109,6 +119,12 @@ esac
         self.assertTrue((self.data / "stats.json").exists())
         self.assertTrue((self.config / "plugin.fpp-jukebox").read_text().startswith("jukeboxConfig = "))
         self.assertFalse((self.root / "old.lock").exists())
+        logfile = self.logs / "plugin-fpp-jukebox.log"
+        self.assertIn("Jukebox install complete", logfile.read_text())
+        self.run_script("scripts/fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1")
+        self.assertIn("Jukebox install complete", logfile.read_text())
+        self.assertIn("Jukebox uninstall complete", logfile.read_text())
+        self.assertFalse((self.media / "logs").exists())
 
     def test_fresh_install_only_starts_when_fpp_running(self):
         self.run_script("online/install-manager.sh", FPP_ACTIVE="0")
@@ -135,9 +151,8 @@ esac
         for name in (SOCKET, SERVICE):
             (self.units / name).touch()
         self.script("online/prepare-dependencies.sh")
-        (self.online / ".venv/bin/python").write_text("#!/bin/bash\nexit 1\n")
         with self.assertRaises(subprocess.CalledProcessError):
-            self.run_script("online/setup-production.sh")
+            self.run_script("online/setup-production.sh", DEPS_MISSING="all", APT_FAIL="1")
         self.assertFalse((self.units / SOCKET).exists())
         self.assertFalse((self.units / SERVICE).exists())
         self.assertEqual((self.home / "enabled.json").read_text(), '{"enabled":true}')
@@ -186,9 +201,25 @@ esac
         unit = (self.units / SERVICE).read_text()
         escaped_data = str(self.data).replace("%", "%%")
         self.assertIn('Environment="FPP_JUKEBOX_DATA_DIR='+escaped_data+'"', unit)
-        self.assertIn('ExecStart="'+str(self.online)+'/.venv/bin/python"', unit)
+        self.assertIn('ExecStart=/usr/bin/python3 "'+str(self.online)+'/manager.py"', unit)
+        self.assertIn('Environment="FPP_JUKEBOX_LOG_DIR='+str(self.logs).replace("%", "%%")+'"', unit)
+        self.assertIn("StandardOutput=null", unit)
+        self.assertIn("StandardError=null", unit)
+        self.assertNotIn(".venv", unit)
+        self.assertNotIn("@LOG@", unit)
         self.assertNotIn("@DATA@", unit)
         self.assertNotIn("@BASE@", unit)
+
+    def test_declared_dependencies_do_not_trigger_apt_when_present(self):
+        self.run_script("online/prepare-dependencies.sh")
+        self.assertEqual([], self.calls())
+
+    def test_legacy_dependency_fallback_installs_only_missing_package(self):
+        self.run_script("online/prepare-dependencies.sh", DEPS_MISSING="python3-pil")
+        self.assertEqual(["apt-get update",
+                          "apt-get -y --no-install-recommends install python3-pil"], self.calls())
+        self.run_script("online/prepare-dependencies.sh")
+        self.assertEqual(2, len(self.calls()))
 
     def test_units_are_not_independently_enabled_and_follow_fpp(self):
         for name in (SOCKET, SERVICE):

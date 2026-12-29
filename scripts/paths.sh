@@ -9,5 +9,7 @@ fi
 JUKEBOX_MEDIA_DIR="${MEDIADIR:-$(dirname "$(dirname "$JUKEBOX_PLUGIN_DIR")")}"
 JUKEBOX_CONFIG_DIR="${CFGDIR:-$JUKEBOX_MEDIA_DIR/config}"
 JUKEBOX_DATA_DIR="$JUKEBOX_MEDIA_DIR/plugindata/fpp-jukebox"
+JUKEBOX_LOG_DIR="${LOGDIR:-$JUKEBOX_MEDIA_DIR/logs}"
+JUKEBOX_LOG_FILE="$JUKEBOX_LOG_DIR/plugin-fpp-jukebox.log"
 JUKEBOX_RAM_DIR="/dev/shm/fpp-jukebox"
 if [[ "$jukebox_restore_nounset" == 1 ]]; then set -u; fi

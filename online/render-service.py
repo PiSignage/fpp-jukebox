@@ -11,12 +11,12 @@ def systemd_escape(value, *, exec_arg=False):
     return escaped.replace("$", "$$") if exec_arg else escaped
 
 
-def render(template, base, data):
-    values = {"@DATA@": systemd_escape(data), "@BASE@": systemd_escape(base, exec_arg=True)}
-    return re.sub(r"@DATA@|@BASE@", lambda match: values[match.group()], template)
+def render(template, base, data, log):
+    values = {"@DATA@": systemd_escape(data), "@LOG@": systemd_escape(log), "@BASE@": systemd_escape(base, exec_arg=True)}
+    return re.sub(r"@DATA@|@BASE@|@LOG@", lambda match: values[match.group()], template)
 
 
 if __name__ == "__main__":
-    base, data, destination = sys.argv[1:]
+    base, data, log, destination = sys.argv[1:]
     template = (Path(base) / "fpp-jukebox-online-manager.service").read_text()
-    Path(destination).write_text(render(template, base, data))
+    Path(destination).write_text(render(template, base, data, log))

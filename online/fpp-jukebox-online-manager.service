@@ -8,7 +8,10 @@ User=fpp
 Group=fpp
 Environment=HOME=/home/fpp
 Environment="FPP_JUKEBOX_DATA_DIR=@DATA@"
-ExecStart="@BASE@/.venv/bin/python" "@BASE@/manager.py"
+Environment="FPP_JUKEBOX_LOG_DIR=@LOG@"
+StandardOutput=null
+StandardError=null
+ExecStart=/usr/bin/python3 "@BASE@/manager.py"
 ExecStopPost=/bin/rm -f /dev/shm/fpp-jukebox/online-status.json
 UMask=0077
 NoNewPrivileges=true

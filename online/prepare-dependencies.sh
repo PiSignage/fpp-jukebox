@@ -1,10 +1,19 @@
 #!/bin/bash
-# Optional dependencies only. Never provision or enable a controller here.
+# FPP 10+ installs declared packages before this hook. Older FPP releases
+# don't process dependencies.packages, so install only missing Debian packages.
 set -euo pipefail
 base="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 test "$(id -u)" = 0
-if ! test -x "$base/.venv/bin/python"; then
-    runuser -u fpp -- python3 -m venv "$base/.venv"
+missing=()
+for package in python3-pil python3-websockets; do
+    if ! runuser -u fpp -- /usr/bin/python3 "$base/check-dependencies.py" "$package" >/dev/null 2>&1; then
+        missing+=("$package")
+    fi
+done
+if (( ${#missing[@]} )); then
+    # A fallback for older/manual installs, not a general package upgrade.
+    # No pip or private production virtual environment.
+    DEBIAN_FRONTEND=noninteractive timeout 180 apt-get update
+    DEBIAN_FRONTEND=noninteractive timeout 180 apt-get -y --no-install-recommends install "${missing[@]}"
 fi
-runuser -u fpp -- timeout 180 "$base/.venv/bin/python" -m pip --disable-pip-version-check --retries 1 --timeout 15 install -r "$base/requirements.txt"
-runuser -u fpp -- "$base/.venv/bin/python" -c 'import websockets, PIL'
+runuser -u fpp -- /usr/bin/python3 "$base/check-dependencies.py"

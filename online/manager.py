@@ -12,6 +12,7 @@ import time
 import getpass
 from pathlib import Path
 import controller as c
+from plugin_log import LOG, configure, failure
 
 def authorize(key, settings):
     return isinstance(key,str) and len(key)<=256 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(),settings.get("key_hash",""))
@@ -123,15 +124,18 @@ class Manager:
             self.stop()
             (c.STATE/"credentials.json").unlink(missing_ok=True)
         else: return {"ok":False,"message":"Unknown action."}
+        LOG.info("Administration action completed: %s", action)
         return {"ok":True,"message":"Action completed."}
     def status(self):
         if self.child and self.child.poll() is not None:
             code=self.child.returncode
             self.child=None
             if code==3:
+                LOG.warning("Controller authentication failed; disabled")
                 self.set_enabled(False)
                 self.auth_failed=True
             else:
+                failure("Controller exited; retry scheduled")
                 if time.monotonic()-self.started_at>=60: self.failures=0
                 self.failures+=1
                 delay=min(60,2**min(self.failures,6))
@@ -155,7 +159,8 @@ class Manager:
                             raw=stream.readline(4097)
                         if len(raw)>4096: raise ValueError("Request too large")
                         result=self.handle(json.loads(raw))
-                    except Exception:
+                    except Exception as exc:
+                        failure("Administration request failed", exc)
                         result={"ok":False,"message":"Action failed. Check configuration and pairing code."}
                     try: conn.sendall(json.dumps(result).encode()+b"\n")
                     except OSError: pass
@@ -166,4 +171,11 @@ if __name__=="__main__":
     elif sys.argv[1:]==["provision","--development"]: provision(True)
     elif sys.argv[1:]==["provision-production"]: provision_production()
     elif sys.argv[1:]==["provision-automatic"]: provision_automatic()
-    else: Manager().run()
+    else:
+        try:
+            configure(c.STATE.parent)
+            LOG.info("Online manager starting")
+            Manager().run()
+        except Exception as exc:
+            failure("Online manager failed", exc)
+            raise SystemExit(1) from None

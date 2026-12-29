@@ -127,6 +127,34 @@ final class HarnessTest extends TestCase
         self::assertSame(1, $this->sandbox->request('queue')['body']['queueLength']);
     }
 
+    public function testFppFailureLogsAreSanitisedAndFollowRotation(): void
+    {
+        $this->sandbox->config(['enabled' => true, 'queueEnabled' => false,
+            'lockoutSeconds' => 0, 'sequences' => [[
+                'sequence' => 'Private-Title', 'title' => 'Private Title',
+                'enabled' => true, 'artwork' => '', 'order' => 0,
+            ]]]);
+        $log = $this->sandbox->pluginLogFile();
+        for ($i = 0; $i < 2; $i++) {
+            $this->sandbox->scriptFpp([
+                ['path' => '/api/playlist/Private-Title.fseq/start', 'status' => 500,
+                    'raw' => 'PRIVATE_RESPONSE_TOKEN'],
+            ]);
+            $this->sandbox->request('play', 'POST', ['sequence' => 'Private-Title']);
+            self::assertFileExists($log);
+            $text = (string) file_get_contents($log);
+            self::assertStringContainsString('Local FPP request failed (HTTP 500)', $text);
+            self::assertStringNotContainsString('PRIVATE_RESPONSE_TOKEN', $text);
+            self::assertStringNotContainsString('Private-Title', $text);
+            self::assertStringNotContainsString('/api/playlist/', $text);
+            if ($i === 0) {
+                self::assertTrue(rename($log, $log . '.1'));
+            }
+        }
+        self::assertStringContainsString('Local FPP request failed (HTTP 500)',
+            (string) file_get_contents($log . '.1'));
+    }
+
     public function testDirectPlaybackCallsMockAndRecordsPlay(): void
     {
         $this->sandbox->config(['enabled' => true, 'queueEnabled' => false,

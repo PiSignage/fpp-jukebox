@@ -18,6 +18,7 @@ final class ApiSandbox
         try {
             mkdir($this->root . '/media/plugins/fpp-jukebox/config', 0700, true);
             mkdir($this->root . '/relocated-config', 0700, true);
+            mkdir($this->root . '/relocated-logs', 0700, true);
             mkdir($this->root . '/media/plugindata/fpp-jukebox', 0700, true);
             mkdir($this->root . '/ram', 0700, true);
             file_put_contents($this->root . '/media/plugindata/fpp-jukebox/storage-v2.ready', "2\n");
@@ -84,6 +85,11 @@ final class ApiSandbox
     public function playbackLockFile(): string
     {
         return $this->root . '/ram/playback.lock';
+    }
+
+    public function pluginLogFile(): string
+    {
+        return $this->root . '/relocated-logs/plugin-fpp-jukebox.log';
     }
 
     public function apiLog(): string

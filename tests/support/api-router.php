@@ -90,6 +90,7 @@ function jukeboxTestFppResponseBarrier(): void
 $settings = [
     'mediaDirectory' => $root . '/media',
     'configDirectory' => $root . '/relocated-config',
+    'logDirectory' => $root . '/relocated-logs',
 ];
 
 require $root . '/media/plugins/fpp-jukebox/api.php';

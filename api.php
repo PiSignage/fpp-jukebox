@@ -846,7 +846,7 @@ function jukeboxPlay()
         if (!jukeboxStartSharedLockout(
             $config['lockoutSeconds'] ?? 30
         )) {
-            error_log(
+            jukeboxLog(
                 'FPP Jukebox: Unable to reserve shared lockout.'
             );
 
@@ -998,13 +998,7 @@ function jukeboxFppRequest($url, $timeout = 5)
         $httpCode < 300;
 
     if (!$success) {
-        error_log(
-            'FPP Jukebox API error: ' .
-                $url .
-                ' | HTTP: ' . $httpCode .
-                ' | Response: ' .
-                ($response === false ? 'FALSE' : $response)
-        );
+        jukeboxLog('Local FPP request failed (HTTP ' . $httpCode . ').');
     }
 
     return [
@@ -1012,6 +1006,18 @@ function jukeboxFppRequest($url, $timeout = 5)
         'httpCode' => $httpCode,
         'response' => $response
     ];
+}
+
+/** Write only curated messages to FPP's single plugin log. */
+function jukeboxLog($message)
+{
+    global $settings;
+    $directory = rtrim($settings['logDirectory'] ?? (jukeboxMediaDirectory() . '/logs'), '/\\');
+    $path = $directory . '/plugin-fpp-jukebox.log';
+    if (is_dir($directory) && !is_link($path)) {
+        @file_put_contents($path, '[' . date('Y-m-d H:i:s') . '] ' . $message . PHP_EOL,
+            FILE_APPEND | LOCK_EX);
+    }
 }
 
 /** Volatile state is deliberately not persisted across device reboots. */
@@ -1052,7 +1058,7 @@ function jukeboxAcquirePlaybackLock()
     $handle = @fopen($lockFile, 'c');
 
     if ($handle === false) {
-        error_log('FPP Jukebox: Unable to open playback lock file.');
+        jukeboxLog('FPP Jukebox: Unable to open playback lock file.');
         return false;
     }
 
@@ -1150,11 +1156,7 @@ function jukeboxVerifyPlayback(
         }
     } while (microtime(true) < $deadline);
 
-    error_log(
-        'FPP Jukebox: Playback verification failed. ' .
-            'Expected sequence: ' . $expectedSequence .
-            ' | Timeout: ' . $timeoutMs . 'ms'
-    );
+    jukeboxLog('Playback verification failed.');
 
     return false;
 }
@@ -2227,7 +2229,7 @@ function jukeboxPlayNextQueued()
             );
 
             if (!jukeboxSaveQueue($queue)) {
-                error_log('FPP Jukebox: Unable to restore failed queued selection.');
+                jukeboxLog('FPP Jukebox: Unable to restore failed queued selection.');
                 return jukeboxError('Unable to restore the queued selection after playback failed.');
             }
 
