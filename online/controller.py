@@ -143,7 +143,21 @@ def local(path):
         raise ValueError("Local API unavailable")
     return data
 
-def configuration(config, status):
+FESTIVE_LIGHTS = {"background":"#0f1f1d","cardBackground":"#234640","text":"#f6f1e4",
+                  "accent":"#ffbe3d","accentText":"#0f1f1d","playingBorder":"#ffbe3d",
+                  "queuedBorder":"#a9c2ba"}
+
+def compatible_configuration(payload):
+    # Older websites only accept grid/list and do not know the lights preset.
+    # Never alter the actual local configuration.
+    payload = dict(payload, ui=dict(payload["ui"]), theme=dict(payload["theme"]))
+    if payload["ui"]["layout"] == "split":
+        payload["ui"]["layout"] = "list"
+    if payload["theme"].get("preset") == "lights":
+        payload["theme"] = dict(FESTIVE_LIGHTS, preset="custom")
+    return payload
+
+def configuration(config, status, split_supported=False):
     ui = config.get("ui", {})
     theme = config.get("theme", {})
     qr = config.get("qrcode", {})
@@ -166,9 +180,21 @@ def configuration(config, status):
         q["url"] = address[:1000]
     else: q["enabled"] = False
     result["qrcode"] = q
-    return result
+    return result if split_supported else compatible_configuration(result)
 
-def playback(config, status, songs, queue):
+def sync_configuration(cloud, payload):
+    try:
+        result = cloud.call("PUT", "/configuration", payload)
+    except urllib.error.HTTPError as exc:
+        # A website may have been rolled back after capability discovery.
+        # Retry only when the newer Split layout was actually sent.
+        if exc.code != 422 or payload["ui"]["layout"] != "split":
+            raise
+        payload = compatible_configuration(payload)
+        result = cloud.call("PUT", "/configuration", payload)
+    return payload, result.get("splitLayout") is True
+
+def playback(config, status, songs, queue, split_supported=False):
     ids = [s["id"] for s in songs]
     current = None
     if status.get("playing") and not status.get("backgroundPlaying"):
@@ -179,10 +205,27 @@ def playback(config, status, songs, queue):
             if len(matches)==1: current=matches[0]
     elapsed = max(0,min(86400,int(status.get("milliseconds_elapsed") or 0)//1000)) if current else 0
     duration = min(86400,elapsed+max(0,int(status.get("seconds_remaining") or 0))) if current else 0
-    return {"current":current,"elapsed":elapsed,"duration":duration,
+    result = {"current":current,"elapsed":elapsed,"duration":duration,
             "queue":[q["sequence"] for q in queue if q.get("sequence") in ids][:500],
             "lockoutRemaining":max(0,min(3600,int(status.get("lockoutRemaining") or 0))),
             "mostPopular":next((s["id"] for s in songs if s.get("mostPopular")),None)}
+    # Background information is present only for an opted-in Split layout,
+    # and only for a known catalogue item. It is NOT a guest request.
+    if split_supported and config.get("ui", {}).get("layout") == "split":
+        background = None
+        if status.get("playing") and status.get("backgroundPlaying") is True:
+            filename = status.get("currentFilename")
+            match = filename if filename in ids else None
+            if not match and filename and config.get("contentType") != "video":
+                matches = [s for s in ids if re.sub(r"\.fseq$","",s,flags=re.I)==re.sub(r"\.fseq$","",filename,flags=re.I)]
+                if len(matches) == 1:
+                    match = matches[0]
+            if match:
+                background_elapsed = max(0,min(86400,int(status.get("milliseconds_elapsed") or 0)//1000))
+                background_duration = min(86400,background_elapsed+max(0,int(status.get("seconds_remaining") or 0)))
+                background = {"sequence":match,"elapsed":background_elapsed,"duration":background_duration}
+        result["background"] = background
+    return result
 
 def artwork_signature(songs, root=None):
     root = (root or Path.home() / "media" / "images").resolve()
@@ -250,6 +293,7 @@ async def websocket(cloud, status, wake):
     while True:
         try:
             ws=await asyncio.to_thread(cloud.call,"GET","/websocket")
+            status["split_layout_supported"] = ws.get("splitLayout") is True
             target=websocket_target(cloud.origin, ws, cloud.development)
             async with connect_without_redirect(target,open_timeout=10,close_timeout=2,ping_interval=20,ping_timeout=20,max_size=65536) as socket:
                 async for raw in socket:
@@ -324,10 +368,10 @@ async def run():
                 queue=(await asyncio.to_thread(local,"/queue"))["queue"]
                 manual=force.is_set()
                 force.clear()
-                payload=configuration(config,current)
+                payload=configuration(config,current,status.get("split_layout_supported",False))
                 if manual or payload!=previous:
-                    await asyncio.to_thread(cloud.call,"PUT","/configuration",payload)
-                    previous=payload
+                    previous,supported=await asyncio.to_thread(sync_configuration,cloud,payload)
+                    status["split_layout_supported"]=supported
                 catalog=[{"sequence":s["id"],"title":s["title"] or s["id"]} for s in songs]
                 artwork_state=await asyncio.to_thread(artwork_signature,songs)
                 if manual or status.get("catalog")!=catalog or artwork_state!=last_artwork or time.monotonic()-last_catalog>=300:
@@ -336,7 +380,7 @@ async def run():
                     last_catalog=time.monotonic()
                     status["song_count"]=len(catalog)
                     last_artwork=artwork_state
-                    await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue))
+                    await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue,status.get("split_layout_supported",False)))
                     def progress(done,total):
                         status.update(sync_phase="artwork",sync_done=done,sync_total=total)
                         publish_status(status)
@@ -344,8 +388,10 @@ async def run():
                     status["sync_phase"]="complete" if not status["artwork_errors"] else "errors"
                     current=await asyncio.to_thread(local,"/status")
                     queue=(await asyncio.to_thread(local,"/queue"))["queue"]
-                state=playback(config,current,songs,queue)
-                signature=(state["current"],state["queue"],state["mostPopular"],state["lockoutRemaining"]>0)
+                state=playback(config,current,songs,queue,status.get("split_layout_supported",False))
+                background=state.get("background")
+                signature=(state["current"],state["queue"],state["mostPopular"],state["lockoutRemaining"]>0,
+                           background["sequence"] if background else None, "background" in state)
                 if manual or signature!=last_signature or time.monotonic()-last_playback>=10:
                     await asyncio.to_thread(cloud.call,"PUT","/playback",state)
                     last_signature=signature

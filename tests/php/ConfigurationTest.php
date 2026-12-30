@@ -149,6 +149,14 @@ final class ConfigurationTest extends TestCase
         }
     }
 
+    public function testEverySupportedLayoutIsPreserved(): void
+    {
+        foreach (['grid', 'list', 'split'] as $layout) {
+            $this->sandbox->config(['ui' => ['layout' => $layout]]);
+            self::assertSame($layout, $this->loaded()['ui']['layout']);
+        }
+    }
+
     public function testInvalidLayoutAndStatusOptionsUseDefaults(): void
     {
         $this->sandbox->config(['ui' => ['layout' => ['list'],

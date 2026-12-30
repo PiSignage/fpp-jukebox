@@ -96,7 +96,7 @@ function jukeboxMergeConfig(array $saved)
             ? strtolower($colour) : $defaults['theme'][$key];
     }
 
-    if (!in_array($config['ui']['layout'], ['grid', 'list'], true)) {
+    if (!in_array($config['ui']['layout'], ['grid', 'list', 'split'], true)) {
         $config['ui']['layout'] = 'grid';
     }
 

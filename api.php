@@ -584,6 +584,19 @@ function jukeboxGetStatus()
     $contentType = $config['contentType'] ?? 'sequence';
     $contentFilename = jukeboxReportedContentFilename($status, $contentType);
 
+    // Report the actual item inside a playlist without changing the
+    // stricter guest-content identity used for playback verification.
+    $currentFilename = '';
+    if ($playing) {
+        $mediaFilename = ($status['media_playing'] ?? true) === true
+            ? jukeboxFilenameFromPath($status['current_song'] ?? '') : '';
+        $currentFilename = $contentType === 'video' ? $mediaFilename
+            : jukeboxFilenameFromPath($status['current_sequence'] ?? '');
+        if ($contentType !== 'video' && $currentFilename === '') {
+            $currentFilename = $mediaFilename;
+        }
+    }
+
     $millisecondsElapsed = null;
     $secondsRemaining = null;
     if ($statusName === 'playing') {
@@ -620,6 +633,7 @@ function jukeboxGetStatus()
         'playlist' => $playlist,
         'backgroundPlaying' => $backgroundPlaying,
         'contentFilename' => $contentFilename,
+        'currentFilename' => $currentFilename,
         // 'fppStatus' => $status,
         'milliseconds_elapsed' => $millisecondsElapsed,
         'seconds_remaining' => $secondsRemaining,

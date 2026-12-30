@@ -91,7 +91,18 @@ The interface continuously monitors FPP playback so it can react when a selected
 
 ### Song Layout and Status Indicators
 
-Choose **Grid** (the default artwork tile layout) or **List** (single-column rows with artwork and titles) in the administration settings. Save settings and refresh the touchscreen.
+Choose a layout in the administration settings, then save and refresh the touchscreen:
+
+- **Grid** (default): artwork tiles.
+- **List**: single-column rows with artwork and titles.
+- **Split**: Now Playing and the next three queued songs beside a scrolling song list. On an upright screen they sit above the list instead. Between guest songs, Now Playing shows the background show's current song if it is in the jukebox, and otherwise invites guests to pick one.
+
+All layouts work with every theme. Split and Festive Lights also work on
+Jukebox Online when connected to an updated website. Until the website
+advertises support, the controller sends List and equivalent custom colours
+without changing the local settings. Only a matching published catalogue
+song is shared as background playback; it does not become a guest request
+or change queue, lockout or request statistics.
 
 The following options can be enabled independently:
 
@@ -100,7 +111,7 @@ The following options can be enabled independently:
 - Show queue positions on queued songs.
 - Show Most Popular badge (enabled by default). Grid retains its existing badge; List displays a compact label below the title and playback or queue status. Disabling it does not affect play statistics.
 
-Duplicate queue entries show their count and, when enabled, all queue positions. If a song is both playing and queued, its playing outline takes precedence and both labels are displayed. Normal background playback is not highlighted. Indicators use the shared playback and queue state across connected touchscreens.
+Duplicate queue entries show their count and, when enabled, all queue positions. If a song is both playing and queued, its playing outline takes precedence and both labels are displayed. Normal background playback is not highlighted in the song list. Indicators use the shared playback and queue state across connected touchscreens.
 
 ## Touchscreen Inactivity Behaviour
 
@@ -170,6 +181,7 @@ The jukebox supports these built-in themes:
 - **Halloween**
 - **Ocean Blue**
 - **Purple**
+- **Festive Lights**
 
 Select a preset from the theme dropdown in the administration interface. Alternatively, select **Custom Colours** to configure:
 
@@ -186,6 +198,8 @@ Select a preset from the theme dropdown in the administration interface. Alterna
 The **Theme Preview** updates immediately when a preset or custom colour changes. It shows a sample jukebox layout without changing the live touchscreen.
 
 **Reset Custom Colours** restores the custom colour inputs to the Default Dark values and updates the preview. Neither preview changes nor resets affect the live jukebox until **Save Settings** is clicked.
+
+**Festive Lights** also shows song progress as a string of coloured bulbs. It is designed with the Split layout in mind.
 
 Panels such as Now Playing and the Queue button use semi-transparent backgrounds generated with CSS `color-mix()` from the card background colour. This keeps the panels coordinated with each theme without requiring a separate panel colour setting.
 
@@ -496,7 +510,7 @@ Returns available artwork.
 GET /status
 ```
 
-Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, playback timing, `lockoutSeconds`, `lockoutRemaining`, `advanceRequired` and `pendingInsertion`. The status endpoint is read-only. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
+Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, `currentFilename` (the file FPP is playing now, including inside a background playlist), playback timing, `lockoutSeconds`, `lockoutRemaining`, `advanceRequired` and `pendingInsertion`. The status endpoint is read-only. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
 
 ### Play
 
