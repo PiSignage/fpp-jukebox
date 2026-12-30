@@ -4,127 +4,31 @@
 
 set -e
 
-PLUGIN_DIR="$(dirname "$0")"
+PLUGIN_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 PLUGIN_NAME="fpp-jukebox"
 
 # Resolve FPP's logs directory the documented way (supports a relocated
 # media directory) rather than hard-coding /home/fpp/media/logs, and use
 # the single FPP-conformant log file (plugin-<repoName>.log) for both this
 # install script and the daemon, per the plugin guidelines' logging rules.
-: "${FPPDIR:=/opt/fpp}"
-. "${FPPDIR}/scripts/common" 2>/dev/null || true
-LOGDIR="$(getSetting logDirectory 2>/dev/null)"
-LOGDIR="${LOGDIR:-/home/fpp/media/logs}"
-LOGFILE="${LOGDIR}/plugin-${PLUGIN_NAME}.log"
+. "$PLUGIN_DIR/scripts/paths.sh"
+. "$PLUGIN_DIR/scripts/logging.sh"
+trap 'rc=$?; if (( rc != 0 )); then log "Jukebox install failed (exit $rc)"; fi' EXIT
 
-log() {
-    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] $*"
-    mkdir -p "$LOGDIR" 2>/dev/null || true
-    echo "$msg" >> "$LOGFILE" 2>/dev/null || echo "$msg"
-}
+log "=== Jukebox install started (user=$(whoami), uid=$(id -u))"
 
-log "=== Jukebox install started (user=$(whoami), , uid=$(id -u))"
+# Stop the older Online process before moving its durable request journal.
+bash "$PLUGIN_DIR/online/stop-manager.sh"
+runuser -u fpp -- mkdir -p "$JUKEBOX_CONFIG_DIR"
+log "Migrating Jukebox storage (retaining settings, statistics, queue and pairing)..."
+runuser -u fpp -- python3 "$PLUGIN_DIR/scripts/storage.py" migrate \
+    "$JUKEBOX_MEDIA_DIR" "$JUKEBOX_CONFIG_DIR" "$JUKEBOX_RAM_DIR" \
+    --example "$PLUGIN_DIR/config/fpp-jukebox.json.example"
 
-# ── Create media directories ──
-# (log() already mkdir -p's $LOGDIR on every call)
-# Do this FIRST so the media log path is available.
-mkdir -p /home/fpp/media/config
-mkdir -p /home/fpp/media/images
-
-# ── Make scripts executable ──
-log "Setting script permissions..."
-chmod +x "${PLUGIN_DIR}/scripts/"*.sh 2>/dev/null || true
-
-# ── Change logfile owner to fpp ──
-chown fpp:fpp "${LOGFILE}"
-
-PLUGIN_PATH="/home/fpp/media/plugins/${PLUGIN_NAME}"
-log "Plugin Path: ${PLUGIN_PATH}"
-
-# ── Write default config if none exists ── 
-CONFIG="/home/fpp/media/config/plugin.${PLUGIN_NAME}.json"
-if [[ ! -f "$CONFIG" ]]; then
-    log "Write default config to $CONFIG"
-    cp "${PLUGIN_PATH}/config/${PLUGIN_NAME}.json.example" "$CONFIG" 2>/dev/null || \
-cat > "$CONFIG" <<'JSONEOF'
-{
-    "enabled": true,
-    "title": "Jukebox",
-    "scheduleEnabled": false,
-    "schedules": [
-        {
-            "start": "18:00",
-            "end": "20:00"
-        }
-    ],
-    "lockoutSeconds": 30,
-    "lockoutStarts": "play",
-    "queueEnabled": false,
-    "queueLimit": 5,
-    "allowDuplicateQueueSongs": false,
-    "contentType": "sequence",
-    "backgroundType": "sequence",
-    "backgroundSequence": "",
-    "clockFormat": "24",
-    "showSongProgress": true,
-    "qrcode": {
-        "enabled": false,
-        "buttonText": "Support Our Charity",
-        "title": "Support Our Charity",
-        "url": "",
-        "message": "Scan the QR code with your phone to visit our page."
-    },
-    "theme": {
-        "preset": "default",
-        "background": "#111111",
-        "cardBackground": "#222222",
-        "panelBackground": "#252525",
-        "text": "#ffffff",
-        "accent": "#ffffff",
-        "accentText": "#000000",
-        "playingBorder": "#ffffff",
-        "queuedBorder": "#b0b0b0"
-    },
-    "ui": {
-        "hideClock": false,
-        "hideAttractScreen": false,
-        "layout": "grid",
-        "highlightPlaying": true,
-        "highlightQueued": true,
-        "showQueuePositions": true,
-        "showMostPopular": true
-    },
-    "sequences": []
-}
-JSONEOF
-fi
-
-# ── Write default stats if none exists ──
-STATS="/home/fpp/media/config/plugin.${PLUGIN_NAME}-stats.json"
-if [[ ! -f "$STATS" ]]; then
-    log "Write default stats to $STATS"
-    cp "${PLUGIN_PATH}/config/${PLUGIN_NAME}-stats.json.example" "$STATS" 2>/dev/null || \
-cat > "$STATS" <<'JSONEOF'
-{
-    "totalPlays": 0,
-    "sequences": []
-}
-JSONEOF
-fi
-
-# ── Change config files owner to fpp ──
-chown fpp:fpp "${CONFIG}"
-chown fpp:fpp "${STATS}"
-
-PLACEHOLDERIMAGE=/home/fpp/media/images/placeholder.jpg
-if [[ ! -f "$PLACEHOLDERIMAGE" ]]; then
-	log "=== Jukebox Placehoolder image not found, Copy placeholder image to images folder ==="
-	cp "${PLUGIN_PATH}/assets/img/placeholder.jpg" "${PLACEHOLDERIMAGE}"
-	chown fpp:fpp "${PLACEHOLDERIMAGE}"
-else
-    log "=== Jukebox Place holder image found ==="
+# Prepare and install an idle manager; no cloud pairing or enable on fresh install.
+if ! bash "$PLUGIN_DIR/online/setup-production.sh"; then
+    log "Online setup failed; local jukebox remains installed."
 fi
 
 log "=== Jukebox install complete ==="
-
 exit 0

@@ -89,7 +89,12 @@ let attractSelectionLockedUntil = 0;
 let songStatusOptions = { highlightPlaying: true, highlightQueued: true, showQueuePositions: true };
 let songStatusQueue = [];
 let showMostPopular = true;
+// The split layout uses the same song rows as the list layout.
 let songLayout = 'grid';
+let splitLayout = false;
+let splitNowPlayingKey = null;
+let songCatalogue = [];
+const SPLIT_QUEUE_ROWS = 3;
 
 function popularBadgeMarkup(isPopular) {
     return showMostPopular && isPopular === true ? `<span class="jukebox-popular-badge"><span class="jukebox-popular-icon">★</span><span>Most Popular</span></span>` : '';
@@ -336,10 +341,14 @@ async function loadConfiguration() {
         showQueuePositions: data.config.ui.showQueuePositions !== false
     };
     showMostPopular = data.config.ui.showMostPopular !== false;
-    songLayout = data.config.ui.layout === 'list' ? 'list' : 'grid';
+    splitLayout = data.config.ui.layout === 'split';
+    songLayout = splitLayout || data.config.ui.layout === 'list' ? 'list' : 'grid';
     applyJukeboxTheme(data.config.theme);
     document.getElementById('sequenceGrid')?.classList.toggle(
-        'jukebox-list', data.config.ui.layout === 'list'
+        'jukebox-list', songLayout === 'list'
+    );
+    document.getElementById('selectionScreen')?.classList.toggle(
+        'jukebox-split', splitLayout
     );
 
     // If click is not hidden
@@ -420,6 +429,7 @@ function renderSequences(sequences) {
     }
 
     container.innerHTML = '';
+    songCatalogue = Array.isArray(sequences) ? sequences : [];
 
     if (
         !sequences ||
@@ -1640,18 +1650,108 @@ function updateSelectionNowPlaying() {
         currentSequence === null ||
         !playbackStarted
     ) {
+        // The split layout keeps its Now Playing area in view.
         container.style.display =
-            'none';
+            splitLayout ? 'flex' : 'none';
+        if (splitLayout && splitNowPlayingKey === null) {
+            updateSplitNowPlaying({ playing: false });
+        }
 
         return;
     }
 
     // Show current sequence.
+    splitNowPlayingKey = null;
     title.textContent = currentSequence.title;
 
     setSongArtwork(artwork, currentSequence.artwork);
 
+    container.classList.remove('is-idle');
     container.style.display = 'flex';
+}
+
+// Between guest songs, the split layout names the background song if it is in
+// the jukebox. Anything else, such as an idle light sequence, invites a choice.
+function updateSplitNowPlaying(status) {
+    if (
+        !splitLayout ||
+        !status ||
+        typeof status.playing !== 'boolean' ||
+        selectionRequestRunning ||
+        (currentSequence !== null && playbackStarted)
+    ) {
+        return;
+    }
+
+    const container = document.getElementById('selectionNowPlaying');
+    const artwork = document.getElementById('selectionNowPlayingArtwork');
+    const title = document.getElementById('selectionNowPlayingTitle');
+
+    if (!container || !artwork || !title) {
+        return;
+    }
+
+    const filename = status.playing && status.backgroundPlaying === true &&
+        typeof status.currentFilename === 'string'
+        ? status.currentFilename
+        : '';
+    const name = filename.replace(/\.fseq$/i, '');
+    const exact = name && songCatalogue.find(item => item.id === filename);
+    const matches = !exact && name ? songCatalogue.filter(
+        item => String(item.id).replace(/\.fseq$/i, '') === name
+    ) : [];
+    const song = exact || (matches.length === 1 ? matches[0] : null);
+    const text = song ? song.title : 'Pick a song to play';
+
+    container.classList.toggle('is-idle', !song);
+    container.style.display = 'flex';
+
+    // Distinct songs may share a title. Track identity and artwork, not
+    // just the visible text, while avoiding an image reload on every poll.
+    const key = JSON.stringify([song?.id || '', song?.artwork || '', text]);
+    if (splitNowPlayingKey !== key) {
+        splitNowPlayingKey = key;
+        title.textContent = text;
+        setSongArtwork(artwork, song?.artwork);
+    }
+
+    if (showSongProgress && song && status.statusName === 'playing') {
+        renderSongProgress(status);
+    } else {
+        document.getElementById('selectionSongProgress')?.classList.add('d-none');
+    }
+}
+
+// The split layout lists the next few songs without opening the queue window.
+function updateSplitQueue(queue, queueFull) {
+    const container = document.getElementById('splitQueue');
+    const list = document.getElementById('splitQueueList');
+    const note = document.getElementById('splitQueueNote');
+
+    if (!container || !list || !note) {
+        return;
+    }
+
+    container.classList.toggle('d-none', !splitLayout || !queueEnabled);
+    if (!splitLayout || !queueEnabled) {
+        return;
+    }
+    list.replaceChildren(
+        ...queue.slice(0, SPLIT_QUEUE_ROWS).map(function (item) {
+            const row = document.createElement('li');
+            row.textContent = item.title;
+            return row;
+        })
+    );
+
+    const hidden = queue.length - SPLIT_QUEUE_ROWS;
+    if (queue.length === 0) {
+        note.textContent = 'No requests yet. The next pick is yours.';
+    } else if (queueFull) {
+        note.textContent = 'Queue full. Please wait for the next song to start.';
+    } else {
+        note.textContent = hidden > 0 ? `and ${hidden} more` : '';
+    }
 }
 
 function showDisabledScreen() {
@@ -2013,6 +2113,8 @@ async function loadQueue() {
         updateQueueAvailability(
             queueFull
         );
+
+        updateSplitQueue(songStatusQueue, isQueueFull);
 
         // Nothing queued.
         if (queueLength === 0) {
@@ -2425,6 +2527,7 @@ async function detectInitialPlayback() {
 
 async function restoreInitialPlayback() {
     const state = await detectInitialPlayback();
+    updateSplitNowPlaying(state.availability);
 
     /*
      * For now we only need to recover when
@@ -2514,6 +2617,10 @@ function startSharedPlaybackMonitor() {
             try {
                 const state = await detectInitialPlayback();
 
+                if (revision === playbackRevision && state.type !== 'jukebox') {
+                    updateSplitNowPlaying(state.availability);
+                }
+
                 // Another tablet has started a jukebox song.
                 if (
                     revision === playbackRevision &&
@@ -2566,6 +2673,7 @@ function hideQueue() {
     updateSongStatusIndicators();
     isQueueFull = false;
     updateAttractScreenMessage();
+    updateSplitQueue([], false);
 
     const queueContainer =
         document.getElementById(
@@ -2927,7 +3035,11 @@ function resetSelectionInactivityTimer() {
         function () {
             selectionAutoScrolling = true;
 
-            selectionScreen.scrollTo({
+            // Only the song list scrolls in the split layout.
+            const list = splitLayout ? document.getElementById('sequenceGrid') : null;
+            const scroller = list && list.scrollHeight > list.clientHeight ? list : selectionScreen;
+
+            scroller.scrollTo({
                 top: 0,
                 behavior: 'smooth'
             });
@@ -2972,7 +3084,8 @@ if (selectionScreen) {
 
             resetSelectionInactivityTimer();
         },
-        { passive: true }
+        // Capture includes the split layout's song list, as scroll does not bubble.
+        { passive: true, capture: true }
     );
 
     selectionScreen.addEventListener(
@@ -3187,6 +3300,16 @@ function applyJukeboxTheme(theme) {
             accentText: '#000000',
             playingBorder: '#c084fc',
             queuedBorder: '#f0abfc'
+        },
+
+        lights: {
+            background: '#0f1f1d',
+            cardBackground: '#234640',
+            text: '#f6f1e4',
+            accent: '#ffbe3d',
+            accentText: '#0f1f1d',
+            playingBorder: '#ffbe3d',
+            queuedBorder: '#a9c2ba'
         }
     };
 
@@ -3221,6 +3344,9 @@ function applyJukeboxTheme(theme) {
     };
 
     const root = document.documentElement;
+
+    // Festive Lights draws song progress as a string of bulbs.
+    root.classList.toggle('jukebox-lights', selectedPreset === 'lights');
 
     Object.entries(cssVariables).forEach(([key, variable]) => {
         const value = colours[key];
@@ -3387,11 +3513,8 @@ function initialiseQueueModal() {
 
 function updateSongProgress(status) {
     const container = document.getElementById('selectionSongProgress');
-    const elapsedElement = document.getElementById('selectionSongElapsed');
-    const durationElement = document.getElementById('selectionSongDuration');
-    const progressBar = document.getElementById('selectionSongProgressBar');
 
-    if (!container || !elapsedElement || !durationElement || !progressBar) {
+    if (!container) {
         return;
     }
 
@@ -3407,6 +3530,19 @@ function updateSongProgress(status) {
         status.playlist !== currentPlaylist
     ) {
         container.classList.add('d-none');
+        return;
+    }
+
+    renderSongProgress(status);
+}
+
+function renderSongProgress(status) {
+    const container = document.getElementById('selectionSongProgress');
+    const elapsedElement = document.getElementById('selectionSongElapsed');
+    const durationElement = document.getElementById('selectionSongDuration');
+    const progressBar = document.getElementById('selectionSongProgressBar');
+
+    if (!container || !elapsedElement || !durationElement || !progressBar) {
         return;
     }
 
