@@ -1,13 +1,34 @@
 # FPP Jukebox
 
+[![Regression tests](https://github.com/PiSignage/fpp-jukebox/actions/workflows/regression-tests.yml/badge.svg?branch=main)](https://github.com/PiSignage/fpp-jukebox/actions/workflows/regression-tests.yml)
+
 FPP Jukebox is a Falcon Player (FPP) plugin that provides a touchscreen-friendly jukebox interface, allowing guests to select FPP sequences or configured video content while FPP continues to manage the main display.
 
 The plugin is designed for interactive displays such as Christmas light shows, events, and other FPP installations where visitors can choose sequences without needing access to the FPP administration interface.
 
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation and getting started](#installation)
+- [Optional Jukebox Online](#optional-jukebox-online)
+- [Storage, backups and reinstallation](#storage-backups-and-reinstallation)
+- [Guest interface and layouts](#guest-interface)
+- [Configuration](#configuration)
+- [Themes and appearance](#themes-and-appearance)
+- [Background playback and queue](#background-playback)
+- [Play statistics](#play-statistics)
+- [Admin status](#admin-status)
+- [API](#api)
+- [Frontend asset caching](#frontend-asset-caching)
+- [Privacy and security](#privacy-and-security)
+- [Troubleshooting](#troubleshooting)
+- [Development and testing](#development-and-testing)
+
 ## Features
 
 - Touchscreen guest interface
-- Configurable Grid or List song layout
+- Configurable Grid, List or Split song layout
 - Optional theme-aware Now Playing and queued song indicators with queue positions
 - Individual FPP sequence selection
 - Video content selection (configurable content type)
@@ -19,7 +40,7 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 - Optional QR code button and pop-up for donations or external links
 - Configurable 12-hour or 24-hour touchscreen clock
 - Inactivity handling, automatic song-grid scrolling, and an attract screen
-- Preset themes and custom colours, with live preview and reset controls
+- Preset themes (including Festive Lights with coloured progress bulbs), custom colours, live preview and reset controls
 - Semi-transparent panels that adapt to the selected theme
 - Manual jukebox enable/disable control
 - Optional scheduled availability with multiple time windows
@@ -38,34 +59,88 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 - FIFO queue progression protected against concurrent tablet requests
 - Advance insertion for eligible consecutive guest songs with a background playlist
 - Support for filenames containing spaces and other special characters
-- Per-sequence and daily play statistics
-- Statistics dashboard with today, yesterday, last 7 days, last 30 days and lifetime totals
-- Daily plays chart and most-played songs by period
-- Statistics reset
-- Live admin status page
+- Dedicated Enhanced Statistics report backed by SQLite
+- Lifetime, daily and hourly guest playback counts, popular songs, accepted requests, queue depth and waiting times
+- Filterable activity history with linked accepted, started and cancelled events, selectable date ranges and CSV exports
+- Statistics reset, including deletion of the legacy JSON migration archive
+- Live admin status page with Now Playing, Up Next and a link to statistics
+- Optional Jukebox Online: public mobile song selection, code-only pairing, catalogue/artwork synchronisation and shared playback and queue state
+- Content-hashed CSS and JavaScript URLs for automatic cache versioning on reload
 - Handling of temporary FPP/API communication failures
 
 ## Requirements
 
 - Falcon Player (FPP) 8 or later
-- One or more FPP sequences
+- PHP with the PDO SQLite driver enabled on FPP for statistics (check with `php -m` or `php -r 'var_export(PDO::getAvailableDrivers());'`)
+- One or more FPP sequences or supported video files
 - A touchscreen, tablet, browser, or other device for the guest interface
 - Artwork files are optional
 - A modern browser for the theme preview and touchscreen display (including CSS `color-mix()` support)
+- An internet connection and Jukebox Online account only if using the optional Online feature; the installer checks the required system Python dependencies
 
 ## Installation
 
-Install the plugin through the FPP Plugin Manager.
+Install the plugin through the FPP Plugin Manager using the repository URL:
 
-The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Jukebox settings are stored as a plain JSON object in `<configDirectory>/plugin.fpp-jukebox.json`. Updates convert the previous native key/value settings file automatically; back up the JSON file explicitly. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
+```text
+https://github.com/PiSignage/fpp-jukebox.git
+```
 
-Composer, PHPUnit and Node.js are development-only tools. They are not needed by the plugin on FPP.
+The installer creates the required plugin-owned directories and default configuration. Updates retain settings, statistics, queue and pairing; see [storage and backups](#storage-backups-and-reinstallation) before upgrading an existing show. Composer, PHPUnit and Node.js are development-only tools and are not required on FPP.
 
-After installation, open **Content Setup → Jukebox**. Use the **Jukebox Online** button on that page for optional Online configuration.
+### Getting started
+
+1. Open **Content Setup → Jukebox** in FPP.
+2. Choose Sequence or Video content and configure the songs guests can select. Set titles, artwork and display order as needed.
+3. Set the background type and item to match your actual FPP background playback (or leave it unset). Configure availability, lockout, optional queue, layout and theme, then save the settings.
+4. Open the guest interface on a tablet or touchscreen on the trusted local network. For example, replace `FPP-IP` with your player's LAN address:
+
+   ```text
+   http://FPP-IP/plugin.php?plugin=fpp-jukebox&page=www/index.php&nopage=1
+   ```
+
+5. Test a song selection and check **Status → Jukebox Status** for playback and queue information. Select **View Statistics** to open the dedicated report.
+6. If you want visitors to request songs from their phones, follow [Optional Jukebox Online](#optional-jukebox-online). Local operation does not require this step.
 
 ## Optional Jukebox Online
 
-Share a public mobile song-selection page with visitors using [Jukebox Online](https://jukebox-online.fpp-zettle.co.uk). Pair using a single-use website code; local playback does not depend on the online service. See the [setup and troubleshooting guide](online/PRODUCTION.md). Online is off until paired and does not require opening inbound ports. See the [privacy and security details](#privacy-and-security).
+Share a public mobile song-selection page with visitors using [Jukebox Online](https://jukebox-online.fpp-zettle.co.uk). Online is optional and off until paired. Local playback does not require an account or internet connection.
+
+1. Register on Jukebox Online and create a show.
+2. Open the show's **Controller** page and generate a single-use pairing code (valid for ten minutes).
+3. In FPP, open **Content Setup → Jukebox → Jukebox Online**, enter the code and connect. No separate administration key is required for website pairing.
+4. Wait for Connected, WebSocket subscription and catalogue/artwork synchronisation. Open the public visitor link or scan its QR code to test a request.
+
+FPP remains authoritative for availability, playback and the queue. **Sync Now** refreshes catalogue and state; **Disconnect** disables Online without forgetting pairing, **Enable** reconnects, and **Forget Pairing** removes local credentials. The manager starts and stops with FPP and starts the controller only when paired and enabled. No inbound port forwarding or separate TCP listener is required.
+
+See the full [production setup, connection management and troubleshooting guide](online/PRODUCTION.md) and [privacy and security details](#privacy-and-security).
+
+## Storage, backups and reinstallation
+
+Paths are resolved from FPP's configured directories. On a standard FPP installation the media directory is `/home/fpp/media`.
+
+| Data | Location | Behaviour |
+| --- | --- | --- |
+| Jukebox settings | `<configDirectory>/plugin.fpp-jukebox.json` | Standalone JSON; retained on update. |
+| Statistics | `<mediaDirectory>/plugindata/fpp-jukebox/stats.sqlite` | Active SQLite database; retained on update. |
+| Legacy statistics | `<mediaDirectory>/plugindata/fpp-jukebox/stats.json` | Imported once, retained as an archive until statistics are reset. |
+| Queue | `<mediaDirectory>/plugindata/fpp-jukebox/queue.json` | Durable waiting selections. |
+| Advance journal | `<mediaDirectory>/plugindata/fpp-jukebox/advance.json` | Durable pending FPP insertion tracking. |
+| Online state | `<mediaDirectory>/plugindata/fpp-jukebox/online/` | Private pairing, connection preferences and remote request journal (`requests.sqlite3`). |
+| Runtime state | `/dev/shm/fpp-jukebox/` | Lockout, locks and Online status; recreated as needed after reboot. |
+| Local manager authentication | `/etc/fpp-jukebox-online/admin.key` | Local credential; recreated on installation and removed on uninstall. Not the cloud pairing token. |
+| Plugin log | `<logDirectory>/plugin-fpp-jukebox.log` | Managed by FPP; retained for diagnosis after uninstall. |
+
+An update converts the former `plugin.fpp-jukebox` key/value settings file to standalone JSON, retaining settings. Missing fields inherit defaults; explicitly empty song and schedule lists remain empty. Back up the JSON settings file explicitly, because tools that only recognise native FPP plugin settings may not include it.
+
+### Updating and backing up
+
+- Schedule updates outside show hours and first try them on a spare FPP. Back up the standalone settings JSON and the complete private plugin data directory, including the statistics database, any SQLite journal/WAL files, legacy JSON archive and Online credentials. Stop guest activity and the Online controller for a consistent backup; keep backups private.
+- Normal updates retain existing durable plugin state. Existing JSON statistics are imported transactionally on first use. See [Play Statistics](#play-statistics) for migration and conflict handling. Do not assume that rolling back to an older JSON-based release will read the latest SQLite history.
+- FPP 10.4+ **Reinstall** retains durable settings, statistics, queue and Online pairing. Older FPP versions cannot distinguish Reinstall from Uninstall; back up explicitly before proceeding.
+- A normal **Uninstall** removes plugin-owned settings, statistics, queues, Online credentials and journal, runtime files, manager/socket and the local administration key. Shared artwork, other plugins' data and the FPP-managed log are left in place. If retiring an Online show controller, revoke it on the website before uninstalling.
+
+For more about dependencies and the Online lifecycle, see the [production guide](online/PRODUCTION.md#upgrade-uninstall-and-reinstall).
 
 ## Guest Interface
 
@@ -342,7 +417,7 @@ With a configured background playlist, the touchscreen's existing shared status 
 
 Only the FIFO head is submitted to FPP at a time. A persistent shared journal prevents multiple tablets from overwriting the pending insertion. The queue entry and statistics are updated when FPP confirms the next selection is playing, not when the command is accepted.
 
-Other background modes, consecutive identical filenames, missed timing windows and failed advance insertions retain ordinary queue progression. If a submitted insertion cannot be verified, the server waits for idle or background playback and a grace period before releasing it for fallback. The normal touchscreen monitors must remain active for queue progression and confirmation.
+Other background modes, consecutive identical filenames, missed timing windows and failed advance insertions retain ordinary queue progression. If a submitted insertion cannot be verified, the server waits for idle or background playback and a grace period before releasing it for fallback. For local-only installations, keep at least one touchscreen monitor active for queue progression and confirmation. When the paired, enabled Online controller is running, its own local queue worker performs the same server-managed checks approximately every second, so a local touchscreen does not have to be open for Online requests to progress. Both mechanisms share the plugin's playback lock; the local FPP API remains authoritative.
 
 ```text
 Background Playlist
@@ -440,7 +515,7 @@ A confirmed start means FPP verified playback began, not that the song finished.
 
 Statistics require PHP PDO SQLite (check with `php -m` before updating). Existing `plugindata/fpp-jukebox/stats.json` is imported transactionally into `plugindata/fpp-jukebox/stats.sqlite` on first use and retained unchanged as a migration archive until statistics are reset. Subsequent writes use SQLite; settings, queue and pairing storage remain unchanged. Back up the database (including any SQLite journal/WAL files, with playback stopped) and the JSON archive before upgrading or resetting if history is important. A reset clears both active history and the archive and does not reimport it.
 
-If upgrading directly from the earlier Enhanced Statistics development branch, the installer migrates its former `plugin.fpp-jukebox-stats.sqlite` database from the configuration directory. If GC2 storage has already been installed and an old development database still exists, the installer stops without choosing between potentially divergent histories. Keep both copies and reconcile or archive the older history explicitly before retrying. Do not delete either database to resolve a conflict unless the desired history has been backed up and confirmed.
+If upgrading directly from the earlier Enhanced Statistics development branch, the installer migrates its former `plugin.fpp-jukebox-stats.sqlite` database from the configuration directory. If the current durable plugin data layout has already been installed and an old development database still exists, the installer stops without choosing between potentially divergent histories. Keep both copies and reconcile or archive the older history explicitly before retrying. Do not delete either database to resolve a conflict unless the desired history has been backed up and confirmed.
 
 ## Admin Status
 
@@ -450,7 +525,7 @@ The plugin includes a live administration status page showing information such a
 - Manual enabled state
 - Schedule state
 - Current FPP playback
-- Background Sequence or Background Playlist state
+- Configured background Sequence, Playlist or Video state
 - Jukebox playback
 - Queue information
 - Current/Now Playing information
@@ -569,9 +644,15 @@ Online administration. Local API requests act on FPP playback, including
 song selection, queue clearing and statistics reset.
 
 - **Local records:** the queue keeps anonymous song selections until played or
-  cleared. Statistics keep aggregate per-song and daily counts, not visitor
-  identities or individual play timestamps. Reset Statistics on the Status page
-  deletes the counts. The existing lifetime totals are retained on upgrades.
+  cleared. Enhanced Statistics stores aggregate song counts and local activity
+  (song filenames, timestamps, accepted/started/cancelled event types, locally
+  generated request IDs, queue depth and waiting times). It does not ask for
+  visitor names or contact details. Raw statistics and activity history are not
+  uploaded to Jukebox Online. Local statistics are retained until reset or
+  uninstall; **Status → Jukebox Status → View Statistics → Reset statistics**
+  clears the database history and removes the legacy JSON migration archive.
+  The existing lifetime totals are retained on upgrades. Export or back up
+  history before resetting if needed.
 - **Optional Online:** explicitly pairing sends show title and public settings,
   song names, artwork, current playback, queue state, the most-popular song,
   pairing/authentication and acknowledgement data to
@@ -580,7 +661,7 @@ song selection, queue clearing and statistics reset.
   details, raw play history or hardware serial number. Do not put private
   information in public titles, artwork or QR links. The website has its
   own privacy and retention arrangements.
-- **Request history:** the private request journal stores opaque request IDs,
+- **Online request journal:** the private remote request journal stores opaque request IDs,
   expiry and results to prevent duplicate playback. Expired records are
   removed after 24 hours past expiry while FPP is running, even if Online is
   disconnected. **Clear Expired Request History** in Online connection
@@ -699,7 +780,7 @@ The queue button appears only when there are songs waiting. It is normal for the
 
 Check the plugin status page and confirm that the current jukebox song has actually finished.
 
-With a background playlist the next eligible item can be submitted during the final three seconds; otherwise ordinary progression starts the next queue item after playback ends. Check that queueing is enabled, the schedule is open, at least one touchscreen is monitoring playback, and FPP is responding. If a waiting item cannot be started, check the filename and remove that failed item from the queue if necessary.
+With a background playlist the next eligible item can be submitted during the final three seconds; otherwise ordinary progression starts the next queue item after playback ends. Check that queueing is enabled, the schedule is open, FPP is responding, and either at least one touchscreen is monitoring playback or the paired and enabled Online controller is running. If a waiting item cannot be started, check the filename and remove that failed item from the queue if necessary.
 
 ### Touchscreen shows a playback error
 
@@ -709,7 +790,7 @@ The touchscreen tolerates temporary status failures and continues checking playb
 
 ### Touchscreen still shows old CSS or JavaScript
 
-The touchscreen page uses each CSS and JavaScript file's modification time (`filemtime()`) as a URL version parameter. Refresh the page after deploying a change. The new assets are requested when their file modification times change.
+Plugin-owned CSS and JavaScript URLs contain a SHA-256 hash of each file's contents, rather than its modification time. Refresh the touchscreen after deploying an asset change. Changed files have new URLs; unchanged files remain cacheable. There is normally no need to clear the browser cache or reinstall for an asset-only change.
 
 ### Theme does not update on the touchscreen
 
@@ -725,7 +806,19 @@ Confirm that **Video** is selected as the content type and that the intended vid
 
 ### Artwork is missing
 
-Confirm that the image exists in the FPP media images directory and that the correct artwork has been selected for the sequence.
+Confirm that the image exists in the FPP media images directory and that the correct artwork has been selected for the sequence. For Online artwork, use **Sync Now** after correcting the local image.
+
+### Statistics are unavailable or do not migrate
+
+Check that PDO SQLite is enabled in PHP. On FPP, `php -r 'var_export(PDO::getAvailableDrivers());'` should include `sqlite`. Confirm the installer completed, then check the plugin log and the permissions of the private plugin data directory. If statistics have not already been initialised by the touchscreen or Online controller, opening **View Statistics** initiates the first-use JSON migration. If history matters, back up the JSON archive and SQLite files before troubleshooting; do not remove the active SQLite database to force a reimport.
+
+### Installer reports conflicting or incomplete statistics history
+
+If an old development database (`plugin.fpp-jukebox-stats.sqlite` in the previous configuration directory, possibly with SQLite sidecars) coexists with current durable plugin data, the installer deliberately stops without choosing between the two histories. Back up both histories privately, determine which should be active and archive or reconcile the other before retrying. The same applies to conflicting settings or Online state. Do not delete a database, pairing credential or request journal to bypass a conflict. See [Play Statistics](#play-statistics).
+
+### Jukebox Online is disconnected or setup fails
+
+Check the Online status page and `<logDirectory>/plugin-fpp-jukebox.log`. On a standard FPP installation, `tail -n 30 /home/fpp/media/logs/plugin-fpp-jukebox.log` shows recent diagnostics. `systemctl is-active fpp-jukebox-online-manager.service` checks whether the local manager is running; an active manager alone does not mean Online is paired or connected. Confirm FPP is running, the controller is paired and enabled, and the device has working DNS, system time, internet access and outgoing HTTPS/WSS connectivity. A WebSocket outage can use the controller's HTTP request fallback; a full internet outage does not prevent local playback. If authentication fails, generate a new pairing code. If the installer logs `Online setup failed; local jukebox remains installed`, resolve the dependency issue and rerun the installer or follow the [production recovery instructions](online/PRODUCTION.md#troubleshooting). Do not independently enable the static manager/socket units at boot; FPP manages their lifecycle.
 
 ## Notes
 
