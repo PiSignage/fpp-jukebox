@@ -64,7 +64,7 @@ final class AssetVersionTest extends TestCase
         jukeboxAssetUrl('../outside.js');
     }
 
-    public function testTouchscreenAndStatusReferenceHashedAssets(): void
+    public function testTouchscreenAndStatisticsReferenceHashedAssets(): void
     {
         $root = dirname(__DIR__, 2);
         ob_start();
@@ -80,7 +80,7 @@ final class AssetVersionTest extends TestCase
             self::assertStringContainsString('&v=' . hash_file('sha256', $root . '/' . $path), html_entity_decode($html));
         }
         self::assertStringContainsString("jukeboxAssetUrl('js/vendor/chart.umd.min.js')",
-            (string) file_get_contents($root . '/status.php'));
+            (string) file_get_contents($root . '/statistics.php'));
         self::assertFileExists($root . '/js/vendor/chart.umd.min.js');
     }
 }

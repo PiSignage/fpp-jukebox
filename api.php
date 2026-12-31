@@ -49,6 +49,11 @@ function getEndpointsfppJukebox()
             'callback' => 'jukeboxGetStatistics'
         ),
         array(
+            'method' => 'GET',
+            'endpoint' => 'statistics/activity',
+            'callback' => 'jukeboxGetStatisticsActivity'
+        ),
+        array(
             'method' => 'POST',
             'endpoint' => 'statistics/reset',
             'callback' => 'jukeboxResetStatistics'
@@ -100,7 +105,12 @@ function jukeboxLoadConfig()
 function jukeboxGetSequences()
 {
     $config = jukeboxLoadConfig();
-    $stats = jukeboxLoadStats();
+    try {
+        $stats = jukeboxLoadStats();
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (statistics).');
+        $stats = ['sequences' => []];
+    }
 
     $sequences = array();
 
@@ -825,11 +835,14 @@ function jukeboxPlay()
                 }
             }
 
+            $requestId = bin2hex(random_bytes(16));
             // Add the selected sequence.
             $queue[] = array(
                 'sequence' => $selected['sequence'],
                 'title' => $selected['title'],
                 'artwork' => $selected['artwork'],
+                'queuedAt' => time(),
+                'requestId' => $requestId,
             );
 
             // Save the queue.
@@ -843,6 +856,7 @@ function jukeboxPlay()
             * Tell the touchscreen that the
             * sequence has been queued.
             */
+            jukeboxRecordAcceptedRequest($selected['sequence'], count($queue), $requestId);
             return json(array(
                 'success' => true,
                 'queued' => true,
@@ -922,7 +936,9 @@ function jukeboxPlay()
         $playbackSucceeded = true;
 
         // Record the jukebox play
-        jukeboxRecordPlay($selected['sequence']);
+        $requestId = bin2hex(random_bytes(16));
+        jukeboxRecordAcceptedRequest($selected['sequence'], 0, $requestId);
+        jukeboxRecordPlay($selected['sequence'], null, null, $requestId);
 
         return json(array(
             'success' => true,
@@ -1248,75 +1264,221 @@ function jukeboxIsWithinSchedule($config, $timestamp = null)
     return false;
 }
 
-/**
- * Load jukebox statistics.
- *
- * Missing statistics are returned as defaults without writing a file.
- *
- * @return array
- */
-function jukeboxLoadStats()
+/** Record a removed waiting entry, never an already committed handoff. */
+function jukeboxRecordCancellation($item)
 {
-    // Default statistics structure.
-    $defaultStats = array(
-        'totalPlays' => 0,
-        'sequences' => array(),
-        'daily' => array()
-    );
-
-    // A reader must not overwrite a newly recorded play by
-    // initialising statistics outside the playback lock.
-    if (!file_exists(jukeboxDataFile('stats.json'))) {
-        return $defaultStats;
+    if (empty($item['sequence'])) return;
+    try {
+        jukeboxInsertActivity(jukeboxStatsDatabase(), ['timestamp' => time(), 'sequence' => $item['sequence'], 'kind' => 'cancelled', 'requestId' => $item['requestId'] ?? null]);
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (cancellation statistics).');
     }
-
-    // Read existing statistics.
-    $stats =
-        json_decode(
-            @file_get_contents(
-                jukeboxDataFile('stats.json')
-            ) ?: '',
-            true
-        );
-
-    // Handle an invalid or empty file.
-    if (!is_array($stats)) {
-        return $defaultStats;
-    }
-
-    // Make sure the expected fields exist.
-    if (!isset($stats['totalPlays'])) {
-        $stats['totalPlays'] = 0;
-    }
-
-    if (
-        !isset($stats['sequences']) ||
-        !is_array($stats['sequences'])
-    ) {
-        $stats['sequences'] = array();
-    }
-
-    // Daily statistics.
-    if (
-        !isset($stats['daily']) ||
-        !is_array($stats['daily'])
-    ) {
-        $stats['daily'] = array();
-    }
-
-    return $stats;
 }
 
-/**
- * Save jukebox statistics.
- *
- * @param array $stats Statistics data.
- *
- * @return bool
- */
-function jukeboxSaveStats($stats)
+function jukeboxInsertActivity($db, $event)
 {
-    return jukeboxAtomicWriteJson(jukeboxDataFile('stats.json'), $stats);
+    $stmt = $db->prepare('INSERT INTO stats_activity(timestamp,sequence,kind,wait_seconds,queue_depth,request_id) VALUES(?,?,?,?,?,?)');
+    $stmt->execute([$event['timestamp'], $event['sequence'], $event['kind'], $event['waitSeconds'] ?? null, $event['queueDepth'] ?? null, $event['requestId'] ?? null]);
+}
+
+function jukeboxGetStatisticsActivity()
+{
+    try {
+        $db = jukeboxStatsDatabase();
+        $where = [];
+        $params = [];
+        foreach (['from', 'to'] as $key) {
+            $value = $_GET[$key] ?? '';
+            if ($value === '') continue;
+            if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) return jukeboxError('Invalid date.', 400);
+            $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+            if (!$date || $date->format('Y-m-d') !== $value) return jukeboxError('Invalid date.', 400);
+            $where[] = $key === 'from' ? 'timestamp >= ?' : 'timestamp < ?';
+            $params[] = ($key === 'from' ? $date : $date->modify('+1 day'))->getTimestamp();
+        }
+        if (isset($_GET['from'], $_GET['to']) && $_GET['from'] !== '' && $_GET['to'] !== '' && $_GET['from'] > $_GET['to']) return jukeboxError('Invalid date range.', 400);
+        foreach (['kind' => 'kind', 'sequence' => 'sequence'] as $key => $column) {
+            $value = $_GET[$key] ?? '';
+            if (!is_string($value)) return jukeboxError('Invalid activity filter.', 400);
+            if ($value !== '') {
+                if ($key === 'kind' && !in_array($value, ['accepted','started','cancelled'], true)) return jukeboxError('Invalid event type.', 400);
+                $where[] = $column . ' = ?';
+                $params[] = $value;
+            }
+        }
+        $countSql = 'SELECT kind,COUNT(*) FROM stats_activity' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' GROUP BY kind';
+        $countStmt = $db->prepare($countSql);
+        $countStmt->execute($params);
+        $eventCounts = $countStmt->fetchAll(PDO::FETCH_KEY_PAIR);
+        $before = filter_var($_GET['before'] ?? PHP_INT_MAX, FILTER_VALIDATE_INT);
+        if ($before === false || $before < 1) return jukeboxError('Invalid cursor.', 400);
+        $where[] = 'id < ?';
+        $params[] = $before;
+        $stmt = $db->prepare('SELECT id,timestamp,sequence,kind,request_id AS requestId,wait_seconds AS waitSeconds,queue_depth AS queueDepth FROM stats_activity WHERE ' . implode(' AND ', $where) . ' ORDER BY id DESC LIMIT 101');
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $more = count($rows) > 100;
+        if ($more) array_pop($rows);
+        return json(['success' => true, 'activity' => $rows, 'eventCounts' => $eventCounts, 'nextBefore' => $more ? (int)end($rows)['id'] : null]);
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (activity).');
+        return jukeboxError('Statistics storage unavailable.', 503);
+    }
+}
+
+function jukeboxStatsDatabase()
+{
+    static $db = null;
+    if ($db !== null) {
+        return $db;
+    }
+    // Use the GC2 durable data layout and refuse to initialise before
+    // storage migration or while an ambiguous legacy SQLite copy exists.
+    if (!is_file(jukeboxDataFile('storage-v2.ready'))) {
+        throw new RuntimeException('Jukebox storage not ready');
+    }
+    foreach (array_unique([dirname(jukeboxConfigFile()), jukeboxMediaDirectory() . '/config']) as $directory) {
+        $legacyDatabase = $directory . '/plugin.fpp-jukebox-stats.sqlite';
+        foreach (['', '-journal', '-wal', '-shm'] as $suffix) {
+            if (file_exists($legacyDatabase . $suffix) || is_link($legacyDatabase . $suffix)) {
+                throw new RuntimeException('Legacy statistics database requires migration');
+            }
+        }
+    }
+    $path = jukeboxDataFile('stats.sqlite');
+    foreach (['', '-journal', '-wal', '-shm'] as $suffix) {
+        if (is_link($path . $suffix) || (file_exists($path . $suffix) && !is_file($path . $suffix))) {
+            throw new RuntimeException('Unsafe statistics storage');
+        }
+    }
+    $legacy = jukeboxDataFile('stats.json');
+    if (is_link($legacy) || (file_exists($legacy) && !is_file($legacy))) {
+        throw new RuntimeException('Unsafe legacy statistics storage');
+    }
+    $previousUmask = umask(0077);
+    try {
+        $connection = new PDO('sqlite:' . $path);
+    } finally {
+        umask($previousUmask);
+    }
+    $connection->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $connection->exec('PRAGMA busy_timeout = 3000');
+    // An initialized database does not need a migration write lock on reads.
+    if ((int)$connection->query('PRAGMA user_version')->fetchColumn() === 3) {
+        $db = $connection;
+        return $db;
+    }
+    $connection->exec('BEGIN IMMEDIATE');
+    try {
+        $version = (int)$connection->query('PRAGMA user_version')->fetchColumn();
+        if ($version === 0) {
+            $connection->exec('CREATE TABLE stats_metadata (id INTEGER PRIMARY KEY CHECK(id = 1), payload TEXT NOT NULL)');
+            $connection->exec('CREATE TABLE stats_daily (day TEXT PRIMARY KEY, payload TEXT NOT NULL)');
+            $legacy = ['totalPlays' => 0, 'sequences' => [], 'daily' => []];
+            if (file_exists(jukeboxDataFile('stats.json'))) {
+                $raw = file_get_contents(jukeboxDataFile('stats.json'));
+                if ($raw === false) {
+                    throw new RuntimeException('Cannot read legacy statistics');
+                }
+                $import = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+                if (!is_array($import)) {
+                    throw new RuntimeException('Invalid legacy statistics');
+                }
+                $legacy = array_replace($legacy, $import);
+                if (!is_array($legacy['daily']) || !is_array($legacy['sequences'])) {
+                    throw new RuntimeException('Invalid legacy statistics counters');
+                }
+            }
+            jukeboxWriteStatsRows($connection, $legacy);
+            $connection->exec('PRAGMA user_version = 1');
+        } elseif ($version !== 1 && $version !== 2 && $version !== 3) {
+            throw new RuntimeException('Unsupported statistics schema version');
+        }
+        if ($version < 2) {
+            $connection->exec('CREATE TABLE stats_activity (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER NOT NULL, sequence TEXT NOT NULL, kind TEXT NOT NULL, wait_seconds INTEGER, queue_depth INTEGER)');
+            $connection->exec('CREATE INDEX stats_activity_time ON stats_activity(timestamp, id)');
+            $metadata = json_decode($connection->query('SELECT payload FROM stats_metadata WHERE id=1')->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+            foreach ($metadata['recentPlays'] ?? [] as $play) {
+                if (isset($play['timestamp'], $play['sequence'])) {
+                    $connection->prepare('INSERT INTO stats_activity(timestamp,sequence,kind,wait_seconds) VALUES(?,?,?,?)')->execute([$play['timestamp'], $play['sequence'], 'started', $play['waitSeconds'] ?? null]);
+                }
+            }
+            $connection->exec('PRAGMA user_version = 2');
+        }
+        if ($version < 3) {
+            $connection->exec('ALTER TABLE stats_activity ADD COLUMN request_id TEXT');
+            $connection->exec('CREATE UNIQUE INDEX stats_activity_request_kind ON stats_activity(request_id,kind)');
+            $connection->exec('PRAGMA user_version = 3');
+        }
+        $connection->exec('COMMIT');
+    } catch (Throwable $error) {
+        $connection->exec('ROLLBACK');
+        throw $error;
+    }
+    $db = $connection;
+    return $db;
+}
+
+/** Store legacy-compatible aggregates as independently updated daily rows. */
+function jukeboxWriteStatsRows($db, $stats)
+{
+    $daily = $stats['daily'];
+    unset($stats['daily']);
+    $statement = $db->prepare('INSERT INTO stats_metadata(id,payload) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload');
+    $statement->execute([json_encode($stats, JSON_THROW_ON_ERROR)]);
+    $existing = $db->query('SELECT day,payload FROM stats_daily')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $upsert = $db->prepare('INSERT INTO stats_daily(day,payload) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET payload=excluded.payload');
+    $delete = $db->prepare('DELETE FROM stats_daily WHERE day=?');
+    foreach ($daily as $day => $value) {
+        $payload = json_encode($value, JSON_THROW_ON_ERROR);
+        if (($existing[$day] ?? null) !== $payload) {
+            $upsert->execute([$day, $payload]);
+        }
+        unset($existing[$day]);
+    }
+    foreach ($existing as $day => $unused) {
+        $delete->execute([$day]);
+    }
+}
+
+function jukeboxLoadStats()
+{
+    $db = jukeboxStatsDatabase();
+    $db->beginTransaction();
+    try {
+        $stats = json_decode($db->query('SELECT payload FROM stats_metadata WHERE id=1')->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+        $stats['daily'] = [];
+        foreach ($db->query('SELECT day,payload FROM stats_daily ORDER BY day') as $row) {
+            $stats['daily'][$row['day']] = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
+        }
+        $db->commit();
+        return $stats;
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+}
+
+/** Callers serialize read/modify/write using the existing playback lock. */
+function jukeboxSaveStats($stats, $activity = null, $resetActivity = false)
+{
+    try {
+        $db = jukeboxStatsDatabase();
+        $db->beginTransaction();
+        try {
+            jukeboxWriteStatsRows($db, $stats);
+            if ($resetActivity) { $db->exec('DELETE FROM stats_activity'); }
+            if ($activity !== null) { jukeboxInsertActivity($db, $activity); }
+            $db->commit();
+            return true;
+        } catch (Throwable $error) {
+            $db->rollBack();
+            throw $error;
+        }
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (statistics).');
+        return false;
+    }
 }
 
 /**
@@ -1329,13 +1491,42 @@ function jukeboxSaveStats($stats)
  *
  * @return bool
  */
-function jukeboxRecordPlay($sequence, $advanceToken = null)
+function jukeboxRecordAcceptedRequest($sequence, $queueLength, $requestId = null)
+{
+    try {
+        $stats = jukeboxLoadStats();
+        $now = time();
+        $day = date('Y-m-d', $now);
+        $stats['daily'][$day] ??= ['totalPlays' => 0, 'sequences' => []];
+        $detail = $stats['daily'][$day]['detail'] ?? [];
+        $detail['acceptedRequests'] = ($detail['acceptedRequests'] ?? 0) + 1;
+        $detail['requestedSongs'][$sequence] = ($detail['requestedSongs'][$sequence] ?? 0) + 1;
+        if ($queueLength > 0) {
+            $detail['queuedRequests'] = ($detail['queuedRequests'] ?? 0) + 1;
+            $detail['queueLengthTotal'] = ($detail['queueLengthTotal'] ?? 0) + $queueLength;
+            $detail['queueLengthMax'] = max($detail['queueLengthMax'] ?? 0, $queueLength);
+        }
+        $stats['daily'][$day]['detail'] = $detail;
+        $stats['requestDetailSince'] ??= $now;
+        return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'accepted', 'queueDepth' => $queueLength, 'requestId' => $requestId]);
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (request statistics).');
+        return false;
+    }
+}
+
+function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null, $requestId = null)
 {
     if (empty($sequence)) {
         return false;
     }
 
-    $stats = jukeboxLoadStats();
+    try {
+        $stats = jukeboxLoadStats();
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (statistics).');
+        return false;
+    }
 
     // A confirmed handoff may be retried after a partial state write.
     if ($advanceToken !== null && ($stats['lastAdvanceToken'] ?? null) === $advanceToken) {
@@ -1358,7 +1549,8 @@ function jukeboxRecordPlay($sequence, $advanceToken = null)
      * Uses the configured PHP timezone.
      * Format: YYYY-MM-DD
      */
-    $today = date('Y-m-d');
+    $now = time();
+    $today = date('Y-m-d', $now);
 
     // Create today's statistics if they don't exist.
     if (!isset($stats['daily'][$today])) {
@@ -1383,13 +1575,33 @@ function jukeboxRecordPlay($sequence, $advanceToken = null)
     // Increment today's sequence count.
     $stats['daily'][$today]['sequences'][$sequence]++;
 
+    // Detailed statistics share the existing atomic write and retry guard.
+    $hour = date('H', $now);
+    $detail = $stats['daily'][$today]['detail'] ?? [];
+    $detail['hours'][$hour] = (int)($detail['hours'][$hour] ?? 0) + 1;
+    $wait = null;
+    if (is_int($queuedAt) && $queuedAt > 0 && $queuedAt <= $now) {
+        $wait = $now - $queuedAt;
+        $detail['waitCount'] = (int)($detail['waitCount'] ?? 0) + 1;
+        $detail['waitTotalSeconds'] = (int)($detail['waitTotalSeconds'] ?? 0) + $wait;
+        $detail['waitMaxSeconds'] = max((int)($detail['waitMaxSeconds'] ?? 0), $wait);
+    }
+    $stats['daily'][$today]['detail'] = $detail;
+    $stats['detailSince'] = $stats['detailSince'] ?? $now;
+    $recent = $stats['recentPlays'] ?? [];
+    if (!is_array($recent)) {
+        $recent = [];
+    }
+    $recent[] = ['timestamp' => $now, 'sequence' => $sequence, 'waitSeconds' => $wait];
+    $stats['recentPlays'] = array_slice($recent, -200);
+
     // Keep the token in the same atomic write as its play count.
     if ($advanceToken !== null) {
         $stats['lastAdvanceToken'] = $advanceToken;
     }
 
     // Save statistics.
-    return jukeboxSaveStats($stats);
+    return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'started', 'waitSeconds' => $wait, 'requestId' => $requestId]);
 }
 
 /*
@@ -1400,10 +1612,15 @@ function jukeboxRecordPlay($sequence, $advanceToken = null)
 
 function jukeboxGetStatistics()
 {
-    $stats = jukeboxLoadStats();
+    try {
+        $stats = jukeboxLoadStats();
+    } catch (Throwable $error) {
+        jukeboxLog('Statistics operation failed (statistics).');
+        return jukeboxError('Statistics storage unavailable.', 503);
+    }
 
     // Use the configured PHP timezone.
-    $today = new DateTimeImmutable('today');
+    $today = (new DateTimeImmutable('@' . time()))->setTimezone(new DateTimeZone(date_default_timezone_get()))->setTime(0, 0);
 
     $todayDate = $today->format('Y-m-d');
 
@@ -1514,7 +1731,14 @@ function jukeboxGetStatistics()
         'last7Days' => $last7Days,
         'last30Days' => $last30Days,
         'dailyHistory' => $dailyHistory,
-        'songPeriods' => $songPeriods
+        'songPeriods' => $songPeriods,
+        'timezone' => date_default_timezone_get(),
+        'todayDate' => $todayDate,
+        'detailSince' => $stats['detailSince'] ?? null,
+        'requestDetailSince' => $stats['requestDetailSince'] ?? null,
+        'dailyTotals' => array_map(static function ($day) { return ['plays' => (int)($day['totalPlays'] ?? 0), 'sequences' => $day['sequences'] ?? []]; }, $daily),
+        'dailyDetails' => array_map(static function ($day) { return $day['detail'] ?? []; }, $daily),
+        'recentPlays' => array_reverse($stats['recentPlays'] ?? [])
     ));
 }
 
@@ -1545,15 +1769,26 @@ function jukeboxResetStatistics()
         // Retain the private idempotency marker across a reset. If a
         // confirmed handoff was already counted but its journal could not
         // be cleared, retrying it must not resurrect that deleted count.
-        $previous = jukeboxLoadStats();
+        try {
+            $previous = jukeboxLoadStats();
+        } catch (Throwable $error) {
+            return jukeboxError('Statistics storage unavailable.', 503);
+        }
         if (is_string($previous['lastAdvanceToken'] ?? null)) {
             $stats['lastAdvanceToken'] = $previous['lastAdvanceToken'];
         }
 
-        if (!jukeboxSaveStats($stats)) {
+        if (!jukeboxSaveStats($stats, null, true)) {
             return jukeboxError('Unable to reset jukebox statistics.');
         }
 
+        // The original JSON was retained as a migration archive. A reset
+        // explicitly deletes it as well as the active SQLite history.
+        $archive = jukeboxDataFile('stats.json');
+        if ((file_exists($archive) || is_link($archive)) && !@unlink($archive)) {
+            jukeboxLog('Statistics reset could not remove the legacy archive.');
+            return jukeboxError('Statistics reset could not remove the legacy archive.', 503);
+        }
         return json(array('success' => true));
     } finally {
         jukeboxReleasePlaybackLock($playbackLock);
@@ -1658,9 +1893,16 @@ function jukeboxAtomicWriteContents($path, $encoded)
  */
 function jukeboxClearQueue()
 {
-    return jukeboxSaveQueue(
-        array()
-    );
+    $queue = jukeboxLoadQueue();
+    $advance = jukeboxLoadAdvanceState();
+    if (!jukeboxSaveQueue([])) return false;
+    if (is_array($queue) && is_array($advance)) {
+        foreach ($queue as $item) {
+            if ($advance !== [] && ($item['advanceToken'] ?? null) === $advance['token']) continue;
+            jukeboxRecordCancellation($item);
+        }
+    }
+    return true;
 }
 
 /**
@@ -1956,7 +2198,7 @@ function jukeboxFinishAdvance($state)
             break;
         }
     }
-    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'])) {
+    if (!jukeboxRecordPlay($state['nextSequence'], $state['token'], $state['queuedAt'] ?? null, $state['requestId'] ?? null)) {
         return jukeboxError('Unable to record the started queue item.');
     }
     if (!jukeboxSaveAdvanceState([])) {
@@ -2097,6 +2339,8 @@ function jukeboxProcessAdvanceQueue()
             'contentType' => $plan['contentType'],
             'backgroundPlaylist' => $config['backgroundSequence'],
             'issuedAt' => time(),
+            'queuedAt' => $queue[0]['queuedAt'] ?? null,
+            'requestId' => $queue[0]['requestId'] ?? null,
         ];
         if (!jukeboxSaveAdvanceState($state)) {
             return jukeboxError('Unable to save the pending insertion.');
@@ -2292,7 +2536,7 @@ function jukeboxPlayNextQueued()
 
         // Record the queued song as played
         jukeboxRecordPlay(
-            $next['sequence']
+            $next['sequence'], null, $next['queuedAt'] ?? null, $next['requestId'] ?? null
         );
 
         return json(array(
@@ -2331,13 +2575,15 @@ function jukeboxGetQueue()
     // particular row is committed, even when duplicate titles exist.
     $advanceState = jukeboxLoadAdvanceState();
     foreach ($queue as &$item) {
-        if (is_array($item) && isset($item['advanceToken'])) {
-            if (is_array($advanceState) && $advanceState !== [] &&
-                $item['advanceToken'] === $advanceState['token']) {
-                $item['committed'] = true;
-            }
-            unset($item['advanceToken']);
+        if (!is_array($item)) {
+            continue;
         }
+        if (isset($item['advanceToken']) && is_array($advanceState) && $advanceState !== [] &&
+            $item['advanceToken'] === $advanceState['token']) {
+            $item['committed'] = true;
+        }
+        // These are private bookkeeping fields, not touchscreen/Online data.
+        unset($item['advanceToken'], $item['requestId'], $item['queuedAt']);
     }
     unset($item);
 
@@ -2410,6 +2656,7 @@ function jukeboxRemoveQueueItem()
             return jukeboxError('This song has already been handed to FPP and cannot be cancelled.', 409);
         }
 
+        $removed = $queue[$index];
         // Remove the item.
         array_splice(
             $queue,
@@ -2428,6 +2675,7 @@ function jukeboxRemoveQueueItem()
             );
         }
 
+        jukeboxRecordCancellation($removed);
         return json(array(
             'success' => true,
             'queueLength' => count($queue)

@@ -116,6 +116,55 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(json.loads((self.data / "queue.json").read_text())[0]["sequence"], "old")
         self.assertFalse((old_api_config / "plugin.fpp-jukebox-queue").exists())
 
+    def test_direct_enhanced_statistics_upgrade_preserves_sqlite(self):
+        old_cfg = self.media / "config"
+        old_cfg.mkdir()
+        old_db = old_cfg / "plugin.fpp-jukebox-stats.sqlite"
+        with sqlite3.connect(old_db) as db:
+            db.execute("CREATE TABLE activity(sequence TEXT)")
+            db.execute("INSERT INTO activity VALUES ('Song A')")
+            db.execute("PRAGMA user_version = 3")
+        db.close()
+        self.migrate()
+        target = self.data / "stats.sqlite"
+        self.assertFalse(old_db.exists())
+        with sqlite3.connect(target) as db:
+            self.assertEqual(db.execute("SELECT sequence FROM activity").fetchone(), ("Song A",))
+        db.close()
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        saved = target.read_bytes()
+        self.migrate()
+        self.uninstall(reinstall=True)
+        self.assertEqual(target.read_bytes(), saved)
+        self.uninstall()
+        self.assertFalse(target.exists())
+
+    def test_existing_v2_storage_and_old_database_require_explicit_resolution(self):
+        self.migrate()
+        current = self.data / "stats.json"
+        current.write_text('{"totalPlays":42}')
+        old_db = self.cfg / "plugin.fpp-jukebox-stats.sqlite"
+        with sqlite3.connect(old_db) as db:
+            db.execute("CREATE TABLE activity(sequence TEXT)")
+        db.close()
+        saved = old_db.read_bytes()
+        with self.assertRaises(storage.StatisticsMigrationConflict):
+            self.migrate()
+        self.assertEqual(old_db.read_bytes(), saved)
+        self.assertEqual(current.read_text(), '{"totalPlays":42}')
+        self.assertFalse((self.data / "stats.sqlite").exists())
+
+    def test_conflicting_sqlite_copy_is_not_overwritten(self):
+        self.data.mkdir(parents=True)
+        source = self.cfg / "plugin.fpp-jukebox-stats.sqlite"
+        target = self.data / "stats.sqlite"
+        source.write_bytes(b"old")
+        target.write_bytes(b"current")
+        with self.assertRaises(storage.StatisticsMigrationConflict):
+            self.migrate()
+        self.assertEqual(source.read_bytes(), b"old")
+        self.assertEqual(target.read_bytes(), b"current")
+
     def test_conflicting_settings_are_never_overwritten(self):
         self.seed_legacy()
         new = self.cfg / "plugin.fpp-jukebox"

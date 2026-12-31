@@ -195,7 +195,7 @@ final class HarnessTest extends TestCase
         self::assertTrue($result['body']['success']);
         self::assertSame('Smoke-Test', $result['body']['sequence']);
         self::assertSame(1, $this->sandbox->request('statistics')['body']['totalPlays']);
-        self::assertFileExists($this->sandbox->stateFile('stats.json'));
+        self::assertFileExists($this->sandbox->stateFile('stats.sqlite'));
         self::assertFileExists($this->sandbox->runtimeFile('lockout.json'));
         self::assertSame([
             ['method' => 'GET', 'path' => '/api/playlist/Smoke-Test.fseq/start'],

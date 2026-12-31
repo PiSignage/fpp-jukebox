@@ -131,6 +131,11 @@ final class ApiSandbox
         return $this->root . '/relocated-config/plugin.fpp-jukebox.json';
     }
 
+    public function legacyStats(array $stats): void
+    {
+        $this->writeJson('media/plugindata/fpp-jukebox/stats.json', $stats);
+    }
+
     public function queue(array $queue): void
     {
         $this->writeJson('media/plugindata/fpp-jukebox/queue.json', $queue);

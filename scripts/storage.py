@@ -16,9 +16,12 @@ ONLINE_FILES = (
     "manager.json", "credentials.json", "enabled.json", "requests.sqlite3",
     "requests.sqlite3-journal", "requests.sqlite3-wal", "requests.sqlite3-shm",
 )
+STATS_SUFFIXES = ("", "-journal", "-wal", "-shm")
+LEGACY_STATS_FILES = tuple(CONFIG_NAME + "-stats.sqlite" + suffix for suffix in STATS_SUFFIXES)
 OLD_CONFIG_FILES = (
     CONFIG_NAME, CONFIG_NAME + "-stats.json",
     CONFIG_NAME + "-queue", CONFIG_NAME + "-advance.json", CONFIG_NAME + "-lockout.json",
+    *LEGACY_STATS_FILES,
 )
 
 
@@ -196,6 +199,41 @@ def legacy_config_dirs(media, config):
     return [config, fallback] if config.resolve() != fallback.resolve() and fallback.is_dir() else [config]
 
 
+class StatisticsMigrationConflict(RuntimeError):
+    pass
+
+
+def migrate_legacy_statistics(sources, data):
+    """Move the old Enhanced Statistics database as one logical file group.
+
+    Both old and new playback locks are held, and the v2 ready marker has
+    not been published. A partial copy can resume only if bytes match.
+    """
+    groups = [
+        directory for directory in sources
+        if any(present(directory / name) for name in LEGACY_STATS_FILES)
+    ]
+    if not groups:
+        return
+    if len(groups) != 1 or not present(groups[0] / LEGACY_STATS_FILES[0]):
+        raise StatisticsMigrationConflict("Conflicting or incomplete legacy statistics databases")
+    directory = groups[0]
+    files = [(directory / name, data / ("stats.sqlite" + suffix))
+             for name, suffix in zip(LEGACY_STATS_FILES, STATS_SUFFIXES)
+             if present(directory / name)]
+    # Preflight every existing destination before publishing any new copy.
+    for source, target in files:
+        if present(target) and read_regular(target) != read_regular(source):
+            raise StatisticsMigrationConflict("Conflicting statistics databases")
+    # A journal/WAL belongs to its matching database. Copy all before deleting
+    # any source; remove the primary file last so an interruption can resume.
+    for source, target in files:
+        write_new(target, read_regular(source))
+    for source, _ in reversed(files):
+        source.unlink()
+        sync_dir(source.parent)
+
+
 def migrate(media, config, ram, legacy, old_lock, example):
     data = media / "plugindata" / NAME
     owned_dir(data, 0o700)
@@ -206,6 +244,12 @@ def migrate(media, config, ram, legacy, old_lock, example):
             # No repeated legacy import: old files cannot resurrect settings.
             if read_regular(ready) != b"2\n":
                 raise RuntimeError("Invalid Jukebox storage version")
+            # An older Enhanced Statistics trial may coexist with newer
+            # JSON counters. Do not silently prefer or merge either history.
+            if any(present(directory / name)
+                   for directory in legacy_config_dirs(media, config)
+                   for name in LEGACY_STATS_FILES):
+                raise StatisticsMigrationConflict("Legacy SQLite history conflicts with existing GC2 storage")
             # The storage layout has not changed. Convert only the active
             # settings file, even on machines already migrated to v2.
             migrate_settings(config, [config], example)
@@ -217,6 +261,7 @@ def migrate(media, config, ram, legacy, old_lock, example):
         has_legacy = present(old_lock) or any(
             present(directory / name) for directory in sources for name in (SETTINGS_NAME, *OLD_CONFIG_FILES))
         with (lock_file(old_lock) if has_legacy else nullcontext()):
+            migrate_legacy_statistics(sources, data)
             migrate_settings(config, sources, example)
             for old, new in (
                 (CONFIG_NAME + "-stats.json", data / "stats.json"),
@@ -281,6 +326,8 @@ def main():
             migrate(args.media, args.config, args.ram, args.legacy_online, args.old_lock, args.example)
         else:
             uninstall(args.media, args.config, args.ram, args.legacy_online, args.old_lock, args.reinstall)
+    except StatisticsMigrationConflict:
+        parser.exit(1, "Conflicting or incomplete Jukebox statistics history; all existing copies were retained. Back up and reconcile the SQLite/JSON history before retrying.\n")
     except (OSError, ValueError, RuntimeError) as exc:
         # No paths, JSON content or credential values in the install output.
         parser.exit(1, "Jukebox storage operation failed: " + type(exc).__name__ + ". Check storage, permissions and existing data before retrying.\n")

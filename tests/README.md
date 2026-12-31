@@ -7,7 +7,7 @@ or point tests at an actual FPP installation.
 ## Requirements
 
 - PHP 8.1 or newer with the extensions required by PHPUnit 10 (including DOM,
-  mbstring, XML and XMLWriter), `proc_open` enabled and
+  mbstring, XML and XMLWriter), PDO SQLite and SQLite3, `proc_open` enabled and
   `allow_url_fopen` enabled.
 - Composer 2.
 - Node.js 20 or newer.
@@ -27,7 +27,7 @@ Node uses its built-in test runner and has no npm dependencies to install.
 Composer creates local development dependencies under `vendor/`; they are
 ignored by Git. These dependencies are not required or installed on FPP.
 The regression harness does not require FPP. Composer resolves the development
-dependencies from composer.json; no Composer lock file is committed. Windows
+dependencies from the committed composer.lock. Windows
 PowerShell users can use npm.cmd test when npm.ps1 is blocked. The suite may
 take more than five minutes on Windows, hence the disabled Composer timeout.
 
@@ -297,11 +297,14 @@ last-slot contention, simultaneous queue-next, admin remove/clear/reset
 and settings saves, shared lockout, command/verification failure and a
 schedule closing during overlap. Busy mutations now return HTTP 503
 so queue-next contention can use the existing bounded-delay retry path.
-The statistics reset shares the playback lock; statistics readers no
-longer initialise a missing file during another request. Queue, statistics,
-configuration and lockout snapshots use the same atomic JSON writer.
-The queue-specific fault injection still exercises actual rename on
-the success path.
+The statistics reset shares the playback lock; SQLite schema initialization
+and legacy JSON import use a transaction, and initialized-database readers
+do not take a migration write lock. Statistics counters and recorded activity
+are written transactionally; queue, configuration and lockout snapshots still
+use the atomic JSON writer. The queue-specific fault injection still exercises
+actual rename on the success path. Storage tests cover earlier development
+SQLite migration, reinstall preservation and protection against conflicting
+history.
 
 The queue-disable policy supersedes Stage 5.1's retained-list behaviour:
 saving settings with queueing disabled clears waiting items, without

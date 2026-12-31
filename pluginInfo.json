@@ -2,7 +2,7 @@
     "repoName": "fpp-jukebox",
     "name": "Jukebox",
     "author": "Michael Jones",
-    "description": "Touchscreen song selection for FPP with queueing, themes and anonymous play counts. Optional Jukebox Online (jukebox-online.fpp-zettle.co.uk, or a configured test website and its WebSocket host) receives show settings, selected artwork, song names, playback/queue status and request acknowledgements to enable mobile song requests. Aggregate counts and short-lived request records are stored on the player. Optional QR links are selected by the operator.",
+    "description": "Touchscreen song selection for FPP with queueing, themes and anonymous play counts. Optional Jukebox Online (jukebox-online.fpp-zettle.co.uk, or a configured test website and its WebSocket host) receives show settings, selected artwork, song names, playback/queue status and request acknowledgements to enable mobile song requests. Anonymous counts, local activity history and short-lived Online request records are stored on the player. Optional QR links are selected by the operator.",
     "homeURL": "https://github.com/PiSignage/fpp-jukebox",
     "srcURL": "https://github.com/PiSignage/fpp-jukebox.git",
     "bugURL": "https://github.com/PiSignage/fpp-jukebox/issues",
@@ -59,11 +59,11 @@
         ],
         "collects": [
             {
-                "what": "anonymous aggregate song-play counts, including daily totals",
+                "what": "anonymous song counts, timestamps, event types, local request IDs, queue depth and waits",
                 "about": "visitors",
                 "keptDays": null,
                 "canDelete": true,
-                "where": "plugindata/fpp-jukebox/stats.json (Reset Statistics on the status page)"
+                "where": "plugindata/fpp-jukebox/stats.sqlite and legacy stats.json (Reset Statistics on the statistics page)"
             },
             {
                 "what": "anonymous waiting song selections (committed playback is reconciled separately)",
@@ -104,7 +104,7 @@
             }
         ],
         "closedCode": false,
-        "other": "FPP web routes can select songs, advance or clear the queue, and reset statistics from the local network. Protect FPP administration and never expose its ports to the internet. Online is off until paired and uses outgoing connections; no tunnel or separate network listener is installed. The public Online show can display the supplied title, artwork, most-popular song, QR link and playback state. Do not put private information in these fields. The QR feature only encodes an operator-selected link; a visitor opens it by choice. Documentation links also open only when clicked. The plugin does not ask visitors for names or contact data and does not store individual play timestamps; lifetime counts are anonymous aggregates, not analytics reporting. Expired request records are purged while FPP runs (before deletion, active replay protection and pending acknowledgements are retained). The website has its own data handling and retention. The local administration key and private state are removed on uninstall; the FPP-managed log is retained."
+        "other": "FPP web routes can select songs, advance or clear the queue, and reset statistics from the local network. Protect FPP administration and never expose its ports to the internet. Online is off until paired and uses outgoing connections; no tunnel or separate network listener is installed. The public Online show can display the supplied title, artwork, most-popular song, QR link and playback state. Do not put private information in these fields. The QR feature only encodes an operator-selected link; a visitor opens it by choice. Documentation links also open only when clicked. The plugin does not ask visitors for names or contact data. Anonymous request and playback activity, including timestamps and locally generated request IDs, stays on the player until reset or uninstall; only the existing public show information and Online request results are sent when paired. Expired request records are purged while FPP runs (before deletion, active replay protection and pending acknowledgements are retained). The website has its own data handling and retention. The local administration key and private state are removed on uninstall; the FPP-managed log is retained."
     },
     "dependencies": {
         "packages": [
