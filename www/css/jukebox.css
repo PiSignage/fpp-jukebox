@@ -1652,3 +1652,440 @@ body:has(#attractScreen.is-open) .jukebox-clock {
     text-overflow: clip;
     font-weight: 400;
 }
+
+
+/* ==========================================================================
+   Split layout: Now Playing and Up Next beside the song list.
+   Uses the list layout's rows and only theme colours, so it suits every theme.
+   ========================================================================== */
+.split-queue {
+    display: none;
+}
+
+#selectionScreen.jukebox-split {
+    --split-panel: color-mix(in srgb,
+            var(--jukebox-card-background) 45%,
+            var(--jukebox-background));
+
+    padding: 0;
+    overflow: hidden;
+}
+
+#selectionScreen.jukebox-split.active {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 2fr) minmax(0, 3fr);
+}
+
+/* Left: title, now playing, up next */
+.jukebox-split .jukebox-title {
+    grid-area: 1 / 1;
+    margin: 0;
+    padding: 28px 110px 0 28px;
+    text-align: left;
+    font-size: 1.125rem;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: 0;
+    color: var(--jukebox-muted);
+}
+
+.jukebox-split .jukebox-clock {
+    position: static;
+    grid-area: 1 / 1;
+    justify-self: end;
+    align-self: start;
+    padding: 28px 28px 0 0;
+    border: 0;
+    background: none;
+    font-size: 1.125rem;
+    line-height: 1.35;
+}
+
+#selectionScreen.jukebox-split .selection-status {
+    position: static;
+    grid-area: 2 / 1;
+    gap: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0 28px 28px;
+}
+
+.jukebox-split .selection-now-playing {
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 16px;
+    min-height: 0;
+    padding: 0 0 20px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    animation: none;
+}
+
+/* The artwork takes whatever height the text leaves it. */
+.jukebox-split .selection-now-playing img {
+    flex: 1 1 0;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: 240px;
+    aspect-ratio: 1;
+    box-shadow: none;
+}
+
+.jukebox-split .selection-now-playing-info {
+    flex: none;
+    width: 100%;
+}
+
+.jukebox-split .selection-now-playing-label {
+    margin: 0;
+    color: var(--jukebox-accent);
+    font-size: 1.125rem;
+    letter-spacing: 0;
+}
+
+.jukebox-split .selection-now-playing-label::before,
+.jukebox-split .is-idle .selection-now-playing-label {
+    display: none;
+}
+
+.jukebox-split .selection-now-playing-title {
+    margin: 6px 0 0;
+    /* Room for descenders, which the line clamp would cut off. */
+    padding-bottom: 0.15em;
+    font-size: clamp(1.75rem, 4vw, 2.4rem);
+    font-weight: 800;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+
+.jukebox-split .jukebox-song-progress {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+.jukebox-split .jukebox-song-progress-times {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+/* Upcoming songs replace the button that opens the queue window. */
+.jukebox-split #selectionQueue {
+    display: none;
+}
+
+.jukebox-split .split-queue {
+    display: block;
+    flex: none;
+    min-height: 148px;
+    padding-top: 14px;
+    border-top: 2px solid var(--jukebox-card-background);
+    font-size: 1.125rem;
+}
+
+.split-queue h2 {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+.split-queue ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.split-queue li {
+    padding-top: 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.split-queue p {
+    margin: 0;
+    padding-top: 8px;
+    color: var(--jukebox-muted);
+}
+
+.split-queue p:empty {
+    display: none;
+}
+
+.jukebox-split .jukebox-qr-button-container {
+    position: static;
+    grid-area: 3 / 1;
+    padding: 0 28px 28px;
+    transform: none;
+}
+
+.jukebox-split .jukebox-qr-button {
+    flex-direction: row;
+    width: 100%;
+    min-height: 60px;
+    gap: 12px;
+    font-size: 1rem;
+}
+
+/* Right: heading and song rows */
+.jukebox-split .jukebox-header {
+    grid-area: 1 / 2;
+    padding: 28px 28px 16px;
+    background: var(--split-panel);
+    text-align: left;
+}
+
+.jukebox-split .jukebox-header h1 {
+    font-size: 1.625rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+/* One line is enough here, and leaves more room for songs. */
+.jukebox-split .jukebox-header p {
+    display: none;
+}
+
+.jukebox-split .jukebox-grid.jukebox-list {
+    grid-area: 2 / 2 / span 2 / auto;
+    min-height: 0;
+    gap: 10px;
+    padding: 0 28px 28px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--jukebox-muted) transparent;
+    background: var(--split-panel);
+}
+
+.jukebox-split .jukebox-grid.jukebox-list:has(.jukebox-no-sequences),
+.jukebox-split .jukebox-grid.jukebox-list:has(.jukebox-loading) {
+    align-content: center;
+}
+
+.jukebox-split .jukebox-list .jukebox-sequence {
+    --list-artwork-size: 60px;
+
+    min-height: 80px;
+    border-radius: 12px;
+    /* Drawn by ::before instead, so the artwork can have rounded corners. */
+    background-size: 0 0;
+    box-shadow: none;
+    font-family: inherit;
+}
+
+.jukebox-split .jukebox-list .jukebox-sequence::before {
+    inset: 50% auto auto 10px;
+    width: var(--list-artwork-size);
+    height: var(--list-artwork-size);
+    transform: translateY(-50%);
+    border-radius: 8px;
+    background-color: transparent;
+    background-image: inherit;
+    background-position: center;
+    background-size: cover;
+}
+
+.jukebox-split .jukebox-list .jukebox-sequence::after {
+    content: none;
+}
+
+.jukebox-split .jukebox-list .jukebox-sequence-overlay {
+    min-height: 80px;
+    padding: 10px 20px 10px calc(var(--list-artwork-size) + 26px);
+}
+
+.jukebox-split .jukebox-list .jukebox-sequence-title {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 1.3125rem;
+    text-shadow: none;
+}
+
+.jukebox-split .jukebox-list .jukebox-song-status {
+    flex: none;
+    max-width: 45%;
+    margin: 0 0 0 auto;
+    color: var(--jukebox-accent);
+    font-size: 1.0625rem;
+    font-weight: 500;
+    text-align: right;
+}
+
+.jukebox-split .jukebox-list .jukebox-song-status[hidden] {
+    display: none;
+}
+
+.jukebox-split .jukebox-sequence.song-is-queued,
+.jukebox-split .jukebox-sequence.song-is-playing {
+    outline-width: 2px;
+    outline-offset: -2px;
+}
+
+/* Tablet stood upright: Now Playing across the top, songs underneath. */
+@media (orientation: portrait) {
+    #selectionScreen.jukebox-split.active {
+        grid-template: auto auto auto auto minmax(0, 1fr) / minmax(0, 1fr);
+    }
+
+    .jukebox-split .jukebox-title {
+        padding: 24px 100px 0 24px;
+    }
+
+    .jukebox-split .jukebox-clock {
+        padding: 24px 24px 0 0;
+    }
+
+    #selectionScreen.jukebox-split .selection-status {
+        padding: 16px 24px 20px;
+    }
+
+    .jukebox-split .selection-now-playing {
+        flex: none;
+        flex-direction: row;
+        align-items: center;
+        gap: 24px;
+    }
+
+    .jukebox-split .selection-now-playing img {
+        flex: 0 0 152px;
+        width: 152px;
+        height: 152px;
+    }
+
+    .jukebox-split .selection-now-playing-info {
+        flex: 1;
+    }
+
+    .jukebox-split .split-queue {
+        min-height: 100px;
+    }
+
+    .jukebox-split .jukebox-qr-button-container {
+        padding: 0 24px 20px;
+    }
+
+    .jukebox-split .jukebox-header {
+        grid-area: 4 / 1;
+        padding: 22px 24px 14px;
+    }
+
+    .jukebox-split .jukebox-grid.jukebox-list {
+        grid-area: 5 / 1;
+        padding: 0 24px 24px;
+    }
+}
+
+@media (max-width: 480px) {
+    .jukebox-split .selection-now-playing {
+        gap: 16px;
+    }
+
+    .jukebox-split .selection-now-playing img {
+        flex-basis: 96px;
+        width: 96px;
+        height: 96px;
+    }
+}
+
+
+/* ==========================================================================
+   Festive Lights theme: the progress bar is a string of bulbs that comes on
+   as the song plays.
+   ========================================================================== */
+.jukebox-lights {
+    --jukebox-muted: var(--jukebox-queued-border);
+    --jukebox-bulb: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 15'%3E%3Cpath d='M0 5.25A4.05 5.25 0 0 1 4.05 0h.9A4.05 5.25 0 0 1 9 5.25A4.5 9.75 0 0 1 0 5.25Z'/%3E%3C/svg%3E");
+}
+
+.jukebox-lights body {
+    font-family: system-ui, Roboto, Arial, sans-serif;
+}
+
+.jukebox-lights .jukebox-song-progress-track {
+    height: 15px;
+    /* Whole bulbs only, where the browser supports round(). */
+    max-width: round(down, 100%, 20px);
+    border-radius: 0;
+    background: color-mix(in srgb,
+            var(--jukebox-text) 8%,
+            var(--jukebox-card-background));
+    -webkit-mask: var(--jukebox-bulb) 0 0 / 20px 15px repeat-x;
+    mask: var(--jukebox-bulb) 0 0 / 20px 15px repeat-x;
+}
+
+.jukebox-lights .jukebox-song-progress-bar {
+    border-radius: 0;
+    background: linear-gradient(90deg,
+            #ef5a43 0 25%,
+            #ffbe3d 0 50%,
+            #43b878 0 75%,
+            #5b9bf0 0) 0 0 / 80px 100% repeat-x;
+}
+
+
+/* On short portrait screens, keep every song and action reachable rather
+   than compress the list below the Now Playing, queue and QR panels. */
+@media (orientation: portrait) and (max-height: 700px) {
+    #selectionScreen.jukebox-split.active {
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+    }
+    .jukebox-split .jukebox-title { order: 0; }
+    .jukebox-split .jukebox-clock {
+        position: absolute;
+        top: 0;
+        right: 0;
+    }
+    #selectionScreen.jukebox-split .selection-status {
+        order: 1;
+        flex: none;
+    }
+    .jukebox-split .jukebox-qr-button-container { order: 2; }
+    .jukebox-split .jukebox-header { order: 3; }
+    .jukebox-split .jukebox-grid.jukebox-list {
+        order: 4;
+        flex: none;
+        overflow: visible;
+    }
+}
+
+
+/* Keep the left panel independently scrollable on short landscape displays. */
+@media (orientation: landscape) and (max-height: 500px) {
+    #selectionScreen.jukebox-split .selection-status {
+        overflow-y: auto;
+        padding: 0 16px 12px;
+    }
+    .jukebox-split .selection-now-playing {
+        flex: none;
+        padding-bottom: 12px;
+    }
+    .jukebox-split .selection-now-playing img {
+        flex: none;
+        width: 84px;
+        height: 84px;
+    }
+    .jukebox-split .jukebox-title { padding-top: 12px; }
+    .jukebox-split .jukebox-clock { padding-top: 12px; }
+    .jukebox-split .jukebox-header { padding-top: 12px; }
+    .jukebox-split .jukebox-qr-button-container { padding-bottom: 12px; }
+}

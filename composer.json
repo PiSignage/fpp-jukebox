@@ -12,6 +12,6 @@
     },
     "config": {
         "sort-packages": true,
-"process-timeout": 900
+        "process-timeout": 900
     }
 }

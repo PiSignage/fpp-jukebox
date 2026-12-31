@@ -40,8 +40,40 @@ final class StatisticsMigrationTest extends TestCase
             self::assertSame(['Song A' => 9], $first['body']['sequences']);
             self::assertSame(['2026-12-15' => []], $first['body']['dailyDetails']);
             self::assertSame(9, $sandbox->secondRequest('statistics')['body']['totalPlays']);
+            self::assertFileExists($sandbox->stateFile('stats.sqlite'));
+            self::assertFileExists($sandbox->stateFile('stats.json'));
             self::assertTrue($sandbox->request('statistics/reset', 'POST')['body']['success']);
+            self::assertFileDoesNotExist($sandbox->stateFile('stats.json'));
+            // Even an old copy restored by mistake must not overwrite the DB.
+            $sandbox->legacyStats(['totalPlays' => 9, 'sequences' => [], 'daily' => []]);
             self::assertSame(0, $sandbox->secondRequest('statistics')['body']['totalPlays']);
+        } finally {
+            $sandbox->close();
+        }
+    }
+
+    public function testMissingStorageMarkerDoesNotCreateStatisticsDatabase(): void
+    {
+        $sandbox = new ApiSandbox();
+        try {
+            unlink($sandbox->stateFile('storage-v2.ready'));
+            self::assertSame(503, $sandbox->request('statistics')['status']);
+            self::assertFileDoesNotExist($sandbox->stateFile('stats.sqlite'));
+        } finally {
+            $sandbox->close();
+        }
+    }
+
+    public function testQueueResponseDoesNotExposeStatisticsBookkeeping(): void
+    {
+        $sandbox = new ApiSandbox();
+        try {
+            $sandbox->queue([['sequence' => 'song', 'title' => 'Song', 'artwork' => '',
+                'requestId' => 'local-private-id', 'queuedAt' => 1797350400]]);
+            $queue = $sandbox->request('queue')['body']['queue'];
+            self::assertSame('song', $queue[0]['sequence']);
+            self::assertArrayNotHasKey('requestId', $queue[0]);
+            self::assertArrayNotHasKey('queuedAt', $queue[0]);
         } finally {
             $sandbox->close();
         }

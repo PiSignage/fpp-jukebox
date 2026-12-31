@@ -24,10 +24,9 @@ test('installer example has valid JSON and the expected configuration shape', ()
     assert.equal(config.ui.hideAttractScreen, false);
 });
 
-test('installer fallback is valid JSON and exactly matches the example', () => {
+test('installer uses the bundled defaults as the single source of truth', () => {
     const installer = fs.readFileSync(path.join(root, 'scripts/fpp_install.sh'), 'utf8');
-    // Only read the heredoc; never execute the installer.
-    const match = installer.match(/cat > "\$CONFIG" <<'JSONEOF'\r?\n([\s\S]*?)\r?\nJSONEOF/);
-    assert.ok(match, 'Configuration fallback not found');
-    assert.deepEqual(JSON.parse(match[1]), example());
+    assert.ok(installer.includes('--example "$PLUGIN_DIR/config/fpp-jukebox.json.example"'));
+    assert.ok(installer.includes('scripts/storage.py'));
+    assert.ok(!installer.includes("<<'JSONEOF'"), 'installer must not duplicate the defaults');
 });

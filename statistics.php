@@ -1,5 +1,6 @@
+<?php require_once __DIR__ . '/config/assets.php'; ?>
 <div class="container-fluid" id="jukeboxReport">
-    <h2>Jukebox Statistics</h2>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2"><h2>Jukebox Statistics</h2><a class="btn btn-secondary" href="plugin.php?plugin=fpp-jukebox&amp;page=status.php">Back to Status</a></div>
     <p>Guest playback starts, accepted requests and queue activity. Background playback is excluded. Starts do not imply completion.</p>
     <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
         <label>Period <select id="jrPeriod" class="form-select">
@@ -22,7 +23,7 @@
     <div class="card p-3 mb-3"><h4>Popular songs</h4><div class="table-responsive"><table class="table"><thead><tr><th>Sequence</th><th>Starts</th><th>Share</th></tr></thead><tbody id="jrSongs"></tbody></table></div></div>
     <div class="card p-3"><h4>Recorded activity</h4><div class="d-flex flex-wrap gap-2 mb-3"><label>Event <select id="jrKind" class="form-select"><option value="">All events</option><option value="accepted">Accepted</option><option value="started">Started</option><option value="cancelled">Cancelled</option></select></label><label>Sequence (exact filename) <input id="jrSequence" class="form-control"></label></div><p id="jrOutcome"></p><div class="table-responsive"><table class="table"><thead><tr><th>Time</th><th>Sequence</th><th>Event</th><th>Queue wait</th><th>Queue depth</th><th>Request ID</th></tr></thead><tbody id="jrRecent"></tbody></table></div><p id="jrActivityMessage" role="status"></p><div class="d-flex gap-2"><button class="btn btn-secondary" id="jrMore" disabled>Load more</button><button class="btn btn-secondary" id="jrActivityExport" disabled>Export all matching activity CSV</button></div></div>
 </div>
-<script src="/plugin.php?plugin=fpp-jukebox&file=js/vendor/chart.umd.min.js&nopage=1"></script>
+<script src="<?= htmlspecialchars(jukeboxAssetUrl('js/vendor/chart.umd.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 <script>
 (() => {
     const el = id => document.getElementById('jr' + id);
@@ -172,7 +173,7 @@
         if (busy || !confirm('Permanently reset all Jukebox statistics?')) return;
         busy=true; el('Reset').disabled=true; el('Export').disabled=true;
         try {
-            const response=await fetch(base+'/reset',{method:'POST'});
+            const response=await fetch(base+'/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
             if (!response.ok || !(await response.json()).success) throw Error('Reset failed');
             busy=false; await load();
         } catch(e) { el('Message').textContent=e.message; busy=false; el('Reset').disabled=false; }

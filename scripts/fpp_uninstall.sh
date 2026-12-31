@@ -4,22 +4,25 @@
 
 set -e
 
-PLUGIN_DIR="$(dirname "$0")"
+PLUGIN_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 PLUGIN_NAME="fpp-jukebox"
 
-log() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
-}
+. "$PLUGIN_DIR/scripts/paths.sh"
+. "$PLUGIN_DIR/scripts/logging.sh"
 
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then log "Jukebox uninstall failed (exit $rc)"; fi' EXIT
 log "=== Jukebox uninstall started ==="
 
-JUKEBOX_IMG_PLACEHOLDER="/home/fpp/media/images/placeholder.jpg"
+# Remove manager/socket and the local administration key even after an
+# interrupted installation. Re-running this command is safe.
+bash "$PLUGIN_DIR/online/remove-manager.sh"
 
-if [[ -f "$JUKEBOX_IMG_PLACEHOLDER" ]]; then
-    log "Removing jukebox placeholder image..."
-    rm -f /home/fpp/media/images/placeholder.jpg
+reinstall=()
+if [[ "${FPP_PLUGIN_REINSTALL:-0}" == "1" ]]; then
+    reinstall=(--reinstall)
 fi
+runuser -u fpp -- python3 "$PLUGIN_DIR/scripts/storage.py" uninstall \
+    "$JUKEBOX_MEDIA_DIR" "$JUKEBOX_CONFIG_DIR" "$JUKEBOX_RAM_DIR" "${reinstall[@]}"
 
-log "=== Jukebox placeholder image removed ==="
-
-log "=== Jukebox uninstall complete. Config and media left in place. ==="
+# Never remove the generic shared placeholder or user-selected artwork.
+log "=== Jukebox uninstall complete ==="

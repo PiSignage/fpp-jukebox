@@ -298,7 +298,7 @@
 
                                         artworkHtml = `
                                             <img
-                                                src="${artworkUrl}"
+                                                src="${escapeHtml(artworkUrl)}"
                                                 alt=""
                                                 style="
                                                     width: 50px;
@@ -415,7 +415,7 @@
                                 sequence &&
                                 sequence.artwork ?
                                 `<img
-                                    src="${sequence.artwork}"
+                                    src="${escapeHtml(sequence.artwork)}"
                                     alt=""
                                     style="
                                         width: 80px;

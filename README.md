@@ -55,13 +55,17 @@ The plugin is designed for interactive displays such as Christmas light shows, e
 
 ## Installation
 
-Install the plugin through the FPP Plugin Manager or clone the repository into the appropriate FPP plugin directory.
+Install the plugin through the FPP Plugin Manager.
 
-The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
+The plugin installation process creates the required plugin data directories and default configuration. Existing saved settings and statistics are retained on update. Jukebox settings are stored as a plain JSON object in `<configDirectory>/plugin.fpp-jukebox.json`. Updates convert the previous native key/value settings file automatically; back up the JSON file explicitly. Missing configuration fields inherit defaults; explicitly empty song and schedule lists remain empty.
 
 Composer, PHPUnit and Node.js are development-only tools. They are not needed by the plugin on FPP.
 
-After installation, open the plugin configuration page from the FPP Plugin Manager.
+After installation, open **Content Setup → Jukebox**. Use the **Jukebox Online** button on that page for optional Online configuration.
+
+## Optional Jukebox Online
+
+Share a public mobile song-selection page with visitors using [Jukebox Online](https://jukebox-online.fpp-zettle.co.uk). Pair using a single-use website code; local playback does not depend on the online service. See the [setup and troubleshooting guide](online/PRODUCTION.md). Online is off until paired and does not require opening inbound ports. See the [privacy and security details](#privacy-and-security).
 
 ## Guest Interface
 
@@ -87,7 +91,18 @@ The interface continuously monitors FPP playback so it can react when a selected
 
 ### Song Layout and Status Indicators
 
-Choose **Grid** (the default artwork tile layout) or **List** (single-column rows with artwork and titles) in the administration settings. Save settings and refresh the touchscreen.
+Choose a layout in the administration settings, then save and refresh the touchscreen:
+
+- **Grid** (default): artwork tiles.
+- **List**: single-column rows with artwork and titles.
+- **Split**: Now Playing and the next three queued songs beside a scrolling song list. On an upright screen they sit above the list instead. Between guest songs, Now Playing shows the background show's current song if it is in the jukebox, and otherwise invites guests to pick one.
+
+All layouts work with every theme. Split and Festive Lights also work on
+Jukebox Online when connected to an updated website. Until the website
+advertises support, the controller sends List and equivalent custom colours
+without changing the local settings. Only a matching published catalogue
+song is shared as background playback; it does not become a guest request
+or change queue, lockout or request statistics.
 
 The following options can be enabled independently:
 
@@ -96,7 +111,7 @@ The following options can be enabled independently:
 - Show queue positions on queued songs.
 - Show Most Popular badge (enabled by default). Grid retains its existing badge; List displays a compact label below the title and playback or queue status. Disabling it does not affect play statistics.
 
-Duplicate queue entries show their count and, when enabled, all queue positions. If a song is both playing and queued, its playing outline takes precedence and both labels are displayed. Normal background playback is not highlighted. Indicators use the shared playback and queue state across connected touchscreens.
+Duplicate queue entries show their count and, when enabled, all queue positions. If a song is both playing and queued, its playing outline takes precedence and both labels are displayed. Normal background playback is not highlighted in the song list. Indicators use the shared playback and queue state across connected touchscreens.
 
 ## Touchscreen Inactivity Behaviour
 
@@ -166,6 +181,7 @@ The jukebox supports these built-in themes:
 - **Halloween**
 - **Ocean Blue**
 - **Purple**
+- **Festive Lights**
 
 Select a preset from the theme dropdown in the administration interface. Alternatively, select **Custom Colours** to configure:
 
@@ -182,6 +198,8 @@ Select a preset from the theme dropdown in the administration interface. Alterna
 The **Theme Preview** updates immediately when a preset or custom colour changes. It shows a sample jukebox layout without changing the live touchscreen.
 
 **Reset Custom Colours** restores the custom colour inputs to the Default Dark values and updates the preview. Neither preview changes nor resets affect the live jukebox until **Save Settings** is clicked.
+
+**Festive Lights** also shows song progress as a string of coloured bulbs. It is designed with the Split layout in mind.
 
 Panels such as Now Playing and the Queue button use semi-transparent backgrounds generated with CSS `color-mix()` from the card background colour. This keeps the panels coordinated with each theme without requiring a separate panel colour setting.
 
@@ -410,7 +428,7 @@ Any active lockout is also restored.
 
 ## Play Statistics
 
-Open **Jukebox Statistics** from the FPP Status menu. The live Jukebox Status page remains separate and links to the report.
+Open **Jukebox Status** from the FPP Status menu, then select **View Statistics**. The live status page remains separate and links to the report.
 
 - Select All time, Today, Yesterday, Last 7 days, Last 30 days or a custom date range.
 - Review confirmed starts, unique songs, accepted requests, queue depth and wait times, busiest hour, daily and hourly charts, and popular songs.
@@ -420,7 +438,9 @@ Open **Jukebox Statistics** from the FPP Status menu. The live Jukebox Status pa
 
 A confirmed start means FPP verified playback began, not that the song finished. Accepted requests and starts can occur on different days. Cancelled events represent removed waiting entries, not stopped playback. Background playback is excluded. Older records may lack detailed activity or request IDs; the report uses the FPP PHP timezone.
 
-Statistics require PHP PDO SQLite. The existing JSON statistics file is imported automatically into the local SQLite database on first use and retained unchanged. Subsequent statistics writes use SQLite; configuration and queue storage remain unchanged. Back up the SQLite database before upgrading or resetting if history is important. A reset does not reimport the old JSON file.
+Statistics require PHP PDO SQLite (check with `php -m` before updating). Existing `plugindata/fpp-jukebox/stats.json` is imported transactionally into `plugindata/fpp-jukebox/stats.sqlite` on first use and retained unchanged as a migration archive until statistics are reset. Subsequent writes use SQLite; settings, queue and pairing storage remain unchanged. Back up the database (including any SQLite journal/WAL files, with playback stopped) and the JSON archive before upgrading or resetting if history is important. A reset clears both active history and the archive and does not reimport it.
+
+If upgrading directly from the earlier Enhanced Statistics development branch, the installer migrates its former `plugin.fpp-jukebox-stats.sqlite` database from the configuration directory. If GC2 storage has already been installed and an old development database still exists, the installer stops without choosing between potentially divergent histories. Keep both copies and reconcile or archive the older history explicitly before retrying. Do not delete either database to resolve a conflict unless the desired history has been backed up and confirmed.
 
 ## Admin Status
 
@@ -489,7 +509,7 @@ Returns available artwork.
 GET /status
 ```
 
-Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, playback timing, `lockoutSeconds`, `lockoutRemaining`, `advanceRequired` and `pendingInsertion`. The status endpoint is read-only. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
+Returns current jukebox availability and FPP playback status, including `enabled`, `scheduled`, `available`, `queueEnabled`, `playing`, `statusName`, `playlist`, `backgroundPlaying`, `contentFilename`, `currentFilename` (the file FPP is playing now, including inside a background playlist), playback timing, `lockoutSeconds`, `lockoutRemaining`, `advanceRequired` and `pendingInsertion`. The status endpoint is read-only. An unavailable FPP status returns HTTP 503 rather than a successful idle response.
 
 ### Play
 
@@ -528,6 +548,59 @@ POST /statistics/reset
 ```
 
 Returns or resets jukebox play statistics, including daily history, period totals, and per-song period counts. Activity accepts optional inclusive calendar dates `from` and `to` (YYYY-MM-DD), `kind` (accepted, started, cancelled), exact `sequence`, and `before` (the previous response's nextBefore cursor). Each page contains up to 100 records.
+
+## Frontend asset caching
+
+CSS and JavaScript use independent SHA-256 content versions in the FPP
+`plugin.php` asset URLs. On the next page load after an update, changed files
+have new URLs and unchanged files can use their existing browser cache. The
+touchscreen HTML is not stored, so a reload can discover the new versions.
+No browser cache purge or plugin reinstall is needed just for an asset
+change; an already open touchscreen still needs a reload.
+
+## Privacy and security
+
+Local use requires no account, analytics service or internet connection. The
+guest interface and API are served by FPP, so protect FPP with its own password
+and restrict access to your trusted display network. Do not expose FPP's
+web server or API directly to the internet. The plugin does not add a network
+listener or open firewall ports; it uses a private local Unix socket for
+Online administration. Local API requests act on FPP playback, including
+song selection, queue clearing and statistics reset.
+
+- **Local records:** the queue keeps anonymous song selections until played or
+  cleared. Statistics keep aggregate per-song and daily counts, not visitor
+  identities or individual play timestamps. Reset Statistics on the Status page
+  deletes the counts. The existing lifetime totals are retained on upgrades.
+- **Optional Online:** explicitly pairing sends show title and public settings,
+  song names, artwork, current playback, queue state, the most-popular song,
+  pairing/authentication and acknowledgement data to
+  `jukebox-online.fpp-zettle.co.uk` (or your configured test website and its
+  advertised WebSocket host). It does not send a visitor's name or contact
+  details, raw play history or hardware serial number. Do not put private
+  information in public titles, artwork or QR links. The website has its
+  own privacy and retention arrangements.
+- **Request history:** the private request journal stores opaque request IDs,
+  expiry and results to prevent duplicate playback. Expired records are
+  removed after 24 hours past expiry while FPP is running, even if Online is
+  disconnected. **Clear Expired Request History** in Online connection
+  management removes older expired records immediately, without removing
+  active reservations or records within the five-minute acknowledgement
+  retry window.
+- **Disconnect / Forget pairing:** Disconnect stops Online transfers; Forget
+  Pairing removes local controller credentials. Revoke that controller on the
+  website first. Both actions leave the local Jukebox available.
+- **QR links:** the plugin encodes the configured link locally. A visitor
+  chooses whether to open it on their phone. Pages served by this plugin do
+  not load third-party CDN scripts or fonts.
+
+All mutating API requests require `Content-Type: application/json` (including
+POST requests with no body). Direct native clients on the trusted network
+can continue to use the API; browser requests from a different origin are
+rejected. Administration forms require same-origin browser context. This
+prevents cross-site request forgery; it is not a replacement for FPP's own
+authentication. Access FPP using its direct local origin rather than an
+untrusted proxy or embedded external page.
 
 ## FPP Integration
 

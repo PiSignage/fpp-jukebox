@@ -96,7 +96,7 @@ function jukeboxMergeConfig(array $saved)
             ? strtolower($colour) : $defaults['theme'][$key];
     }
 
-    if (!in_array($config['ui']['layout'], ['grid', 'list'], true)) {
+    if (!in_array($config['ui']['layout'], ['grid', 'list', 'split'], true)) {
         $config['ui']['layout'] = 'grid';
     }
 
@@ -109,8 +109,39 @@ function jukeboxMergeConfig(array $saved)
     return $config;
 }
 
+/** Resolve plugin paths from FPP's active settings, not the checkout location. */
+function jukeboxMediaDirectory()
+{
+    global $settings;
+    return rtrim($settings['mediaDirectory'] ?? dirname(__DIR__, 3), '/\\');
+}
+
+function jukeboxConfigFile()
+{
+    global $settings;
+    return rtrim($settings['configDirectory'] ?? (jukeboxMediaDirectory() . '/config'), '/\\')
+        . '/plugin.fpp-jukebox.json';
+}
+
+function jukeboxDataFile($name)
+{
+    return jukeboxMediaDirectory() . '/plugindata/fpp-jukebox/' . $name;
+}
+
+function jukeboxLegacyConfigFile($configFile)
+{
+    return basename($configFile) === 'plugin.fpp-jukebox.json'
+        ? dirname($configFile) . '/plugin.fpp-jukebox' : null;
+}
+
 function jukeboxReadConfig($configFile)
 {
+    // A checkout may be updated just before the installer runs. Read the
+    // previous settings, rather than briefly showing factory defaults.
+    $legacy = jukeboxLegacyConfigFile($configFile);
+    if (!is_file($configFile) && $legacy !== null && is_file($legacy)) {
+        $configFile = $legacy;
+    }
     if (!is_file($configFile)) {
         return jukeboxDefaultConfig();
     }
@@ -118,6 +149,15 @@ function jukeboxReadConfig($configFile)
     $contents = @file_get_contents($configFile);
     if ($contents === false) {
         return jukeboxDefaultConfig();
+    }
+
+    // Read the temporary GC2C key/value format for backwards compatibility.
+    // All new saves are standalone JSON.
+    if (preg_match('/^jukeboxConfig[ \t]*=[ \t]*(.+)$/m', $contents, $match)) {
+        $contents = trim($match[1]);
+        if (str_starts_with($contents, '"{') && str_ends_with($contents, '}"')) {
+            $contents = substr($contents, 1, -1);
+        }
     }
 
     $saved = json_decode($contents, true);
@@ -210,4 +250,57 @@ function jukeboxIsValidContentFilename($filename)
         $filename !== '..' &&
         strpbrk($filename, "/\\") === false &&
         preg_match('/[\x00-\x1F\x7F]/', $filename) === 0;
+}
+
+
+/** Verify browser origin without treating an absent Origin as LAN authentication. */
+function jukeboxRequestOriginAllowed(array $server, bool $requireBrowserProof = false): bool
+{
+    $site = $server['HTTP_SEC_FETCH_SITE'] ?? '';
+    if (!is_string($site) || !in_array($site, ['', 'same-origin', 'none'], true)) {
+        return false;
+    }
+
+    $origin = $server['HTTP_ORIGIN'] ?? null;
+    $referer = $server['HTTP_REFERER'] ?? null;
+    if ($origin === null && $referer === null) {
+        return !$requireBrowserProof || $site === 'same-origin';
+    }
+
+    $host = $server['HTTP_HOST'] ?? '';
+    if (!is_string($host) || $host === '' || preg_match('/\s/', $host)
+        || strpbrk($host, "/\\?#@") !== false) {
+        return false;
+    }
+    $scheme = (!empty($server['HTTPS']) && strtolower((string)$server['HTTPS']) !== 'off')
+        || (string)($server['SERVER_PORT'] ?? '') === '443' ? 'https' : 'http';
+    $expected = parse_url($scheme . '://' . $host);
+    if (!is_array($expected) || !isset($expected['host'])) {
+        return false;
+    }
+    $port = $expected['port'] ?? ($scheme === 'https' ? 443 : 80);
+    foreach ([$origin, $referer] as $value) {
+        if ($value === null) {
+            continue;
+        }
+        if (!is_string($value) || $value === '' || preg_match('/[\x00-\x20\x7f]/', $value)) {
+            return false;
+        }
+        $actual = parse_url($value);
+        if ($value === $origin && (isset($actual['path']) || isset($actual['query']) || isset($actual['fragment']))) {
+            return false;
+        }
+        if (!is_array($actual) || isset($actual['user']) || isset($actual['pass'])
+            || ($actual['scheme'] ?? '') !== $scheme
+            || strtolower($actual['host'] ?? '') !== strtolower($expected['host'])
+            || ($actual['port'] ?? ($scheme === 'https' ? 443 : 80)) !== $port) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function jukeboxFormText($value, string $fallback = ''): string
+{
+    return is_string($value) ? trim($value) : $fallback;
 }

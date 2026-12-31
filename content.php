@@ -1,16 +1,11 @@
 <?php
 
-ini_set('display_errors', '1');
-ini_set('display_startup_errors', '1');
-error_reporting(E_ALL);
-
 require_once 'common.php';
 require_once __DIR__ . '/config/config.php';
 
 $pluginName = "fpp-jukebox";
 
-$configFile = $settings['configDirectory']
-    . '/plugin.' . $pluginName . '.json';
+$configFile = jukeboxConfigFile();
 
 $config = jukeboxReadConfig($configFile);
 
@@ -68,6 +63,16 @@ $themePresets = [
         'playingBorder' => '#ff9b50',
         'queuedBorder' => '#d8b4fe'
     ],
+    'lights' => [
+        'name' => 'Festive Lights',
+        'background' => '#0f1f1d',
+        'cardBackground' => '#234640',
+        'text' => '#f6f1e4',
+        'accent' => '#ffbe3d',
+        'accentText' => '#0f1f1d',
+        'playingBorder' => '#ffbe3d',
+        'queuedBorder' => '#a9c2ba'
+    ],
 ];
 
 function validateThemeColour($value, $default)
@@ -104,6 +109,13 @@ $contentLabelSingular =
 
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST' &&
+    isset($_POST['saveJukebox']) &&
+    !jukeboxRequestOriginAllowed($_SERVER, true)
+) {
+    http_response_code(403);
+    $saveError = 'Invalid administration request. Open the Jukebox settings page and try again.';
+} elseif (
+    $_SERVER['REQUEST_METHOD'] === 'POST' &&
     isset($_POST['saveJukebox'])
 ) {
 
@@ -124,6 +136,7 @@ if (
         'halloween',
         'ocean',
         'purple',
+        'lights',
         'custom'
     );
 
@@ -195,20 +208,16 @@ if (
 
     $qrcodeConfig = array(
         'enabled' => isset($_POST['qrEnabled']),
-        'buttonText' => trim($_POST['qrButtonText'] ?? 'Support Our Charity'),
-        'title' => trim($_POST['qrTitle'] ?? 'Support Our Charity'),
-        'url' => trim($_POST['qrUrl'] ?? ''),
-        'message' => trim(
-            $_POST['qrMessage']
-                ?? 'Scan the QR code with your phone to visit our page.'
-        )
+        'buttonText' => jukeboxFormText($_POST['qrButtonText'] ?? 'Support Our Charity', 'Support Our Charity'),
+        'title' => jukeboxFormText($_POST['qrTitle'] ?? 'Support Our Charity', 'Support Our Charity'),
+        'url' => jukeboxFormText($_POST['qrUrl'] ?? '', ''),
+        'message' => jukeboxFormText($_POST['qrMessage']
+                ?? 'Scan the QR code with your phone to visit our page.', 'Scan the QR code with your phone to visit our page.')
     );
 
     $newConfig = array(
         'enabled' => isset($_POST['enabled']),
-        'title' => trim(
-            $_POST['jukeboxTitle'] ?? 'Jukebox'
-        ),
+        'title' => jukeboxFormText($_POST['jukeboxTitle'] ?? 'Jukebox', 'Jukebox'),
         'scheduleEnabled' => isset($_POST['scheduleEnabled']),
         'schedules' => $schedules,
         'lockoutSeconds' => max(
@@ -222,9 +231,9 @@ if (
         ),
         'allowDuplicateQueueSongs' => isset($_POST['allowDuplicateQueueSongs']),
         'lockoutStarts' => 'play',
-        'contentType' => $_POST['contentType'] ?? 'sequence',
-        'backgroundType' => $_POST['backgroundType'] ?? 'sequence',
-        'backgroundSequence' => $_POST['backgroundSequence'] ?? '',
+        'contentType' => in_array($_POST['contentType'] ?? '', ['sequence', 'video'], true) ? $_POST['contentType'] : 'sequence',
+        'backgroundType' => in_array($_POST['backgroundType'] ?? '', ['sequence', 'playlist', 'video'], true) ? $_POST['backgroundType'] : 'sequence',
+        'backgroundSequence' => jukeboxIsValidContentFilename($_POST['backgroundSequence'] ?? '') ? $_POST['backgroundSequence'] : '',
         'clockFormat' =>
         in_array(
             $_POST['clockFormat'] ?? '24',
@@ -237,7 +246,7 @@ if (
         'qrcode' => $qrcodeConfig,
         'theme' => $themeConfig,
         'ui' => [
-            'layout' => in_array($_POST['jukeboxLayout'] ?? '', ['grid', 'list'], true)
+            'layout' => in_array($_POST['jukeboxLayout'] ?? '', ['grid', 'list', 'split'], true)
                 ? $_POST['jukeboxLayout'] : 'grid',
             'highlightPlaying' => isset($_POST['highlightPlaying']),
             'highlightQueued' => isset($_POST['highlightQueued']),
@@ -249,11 +258,11 @@ if (
         'sequences' => array()
     );
 
-    $sequences = $_POST['sequence'] ?? array();
-    $titles = $_POST['title'] ?? array();
-    $enabled = $_POST['sequenceEnabled'] ?? array();
-    $artwork = $_POST['artwork'] ?? array();
-    $order = $_POST['order'] ?? array();
+    $sequences = is_array($_POST['sequence'] ?? null) ? $_POST['sequence'] : array();
+    $titles = is_array($_POST['title'] ?? null) ? $_POST['title'] : array();
+    $enabled = is_array($_POST['sequenceEnabled'] ?? null) ? $_POST['sequenceEnabled'] : array();
+    $artwork = is_array($_POST['artwork'] ?? null) ? $_POST['artwork'] : array();
+    $order = is_array($_POST['order'] ?? null) ? $_POST['order'] : array();
 
     foreach ($sequences as $index => $sequenceName) {
 
@@ -265,7 +274,7 @@ if (
         $sequenceArtwork = '';
 
         if (
-            isset($artwork[$index]) &&
+            is_string($artwork[$index] ?? null) &&
             $artwork[$index] !== ''
         ) {
 
@@ -292,12 +301,7 @@ if (
 
         $newConfig['sequences'][] = array(
             'sequence' => $sequenceName,
-            'title' => trim(
-                $titles[$index] ?? pathinfo(
-                    $sequenceName,
-                    PATHINFO_FILENAME
-                )
-            ),
+            'title' => jukeboxFormText($titles[$index] ?? null, pathinfo($sequenceName, PATHINFO_FILENAME)),
             'enabled' => isset(
                 $enabled[$index]
             ),
@@ -322,6 +326,7 @@ if (
 
 // Get available Jukebox content
 $fppSequences = array();
+$fppInventoryContext = stream_context_create(['http' => ['timeout' => 5, 'follow_location' => 0]]);
 
 $contentType =
     $config['contentType']
@@ -330,7 +335,7 @@ $contentType =
 if ($contentType === 'video') {
     // Load FPP videos
     $videoResponse = @file_get_contents(
-        'http://127.0.0.1/api/files/videos'
+        'http://127.0.0.1/api/files/videos', false, $fppInventoryContext
     );
 
     if ($videoResponse !== false) {
@@ -358,7 +363,7 @@ if ($contentType === 'video') {
 } else {
     // Load FPP sequences.
     $sequenceResponse = @file_get_contents(
-        'http://127.0.0.1/api/sequence'
+        'http://127.0.0.1/api/sequence', false, $fppInventoryContext
     );
 
     if ($sequenceResponse !== false) {
@@ -374,7 +379,7 @@ if ($contentType === 'video') {
 }
 
 $playlistResponse = @file_get_contents(
-    'http://127.0.0.1/api/playlists'
+    'http://127.0.0.1/api/playlists', false, $fppInventoryContext
 );
 
 $fppPlaylists = array();
@@ -759,6 +764,23 @@ usort(
         display: none;
     }
 
+    .theme-preview-split {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        grid-template-rows: auto 1fr auto;
+        column-gap: 16px;
+    }
+
+    .theme-preview-split .theme-preview-header {
+        grid-column: 1 / -1;
+    }
+
+    .theme-preview-split .theme-preview-grid {
+        grid-column: 2;
+        grid-row: 2 / span 2;
+        margin-bottom: 0;
+    }
+
     .theme-preview-playing {
         outline: 3px solid var(--preview-playing-border, var(--preview-accent));
         outline-offset: -3px;
@@ -808,7 +830,8 @@ usort(
         <h2 class="mb-0">
             Jukebox
         </h2>
-        <div class="d-flex align-items-center gap-2 sled-donate-row">
+        <div class="d-flex align-items-center flex-wrap gap-2 sled-donate-row">
+            <a href="plugin.php?plugin=fpp-jukebox&amp;page=online.php" class="btn btn-outline-primary">Jukebox Online</a>
             <a href="https://fpp-zettle.co.uk/docs/Jukebox" target="_blank" rel="noopener noreferrer"
                 class="sled-btn">
                 <i class="fas fa-fw fa-tower-broadcast"></i> Online Docs
@@ -1200,6 +1223,7 @@ usort(
                     <select name="jukeboxLayout" id="jukeboxLayout" class="form-control">
                         <option value="grid" <?= $config['ui']['layout'] === 'grid' ? 'selected' : '' ?>>Grid Layout</option>
                         <option value="list" <?= $config['ui']['layout'] === 'list' ? 'selected' : '' ?>>List Layout</option>
+                        <option value="split" <?= $config['ui']['layout'] === 'split' ? 'selected' : '' ?>>Split Layout (Now Playing beside the songs)</option>
                     </select>
                     <div class="form-text">Choose how songs are displayed on the touchscreen.</div>
                 </div>
@@ -1847,7 +1871,7 @@ usort(
     const API_BASE = '/api/plugin/fpp-jukebox';
     const savedBackgroundItem =
         <?= json_encode(
-            $config['backgroundSequence'] ?? ''
+            $config['backgroundSequence'] ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
         ) ?>;
     document.addEventListener(
         'DOMContentLoaded',
@@ -2693,8 +2717,10 @@ usort(
         const previewSettings = ['highlightPlaying', 'highlightQueued', 'showQueuePositions', 'showMostPopular'];
 
         function updatePreviewLayout() {
-            const list = previewLayout?.value === 'list';
+            const split = previewLayout?.value === 'split';
+            const list = split || previewLayout?.value === 'list';
             themePreview.classList.toggle('theme-preview-list', list);
+            themePreview.classList.toggle('theme-preview-split', split);
             const enabled = key => document.querySelector('[name="' + key + '"]')?.checked !== false;
             themePreview.querySelectorAll('[data-preview-song]').forEach(card => {
                 const playing = card.dataset.previewSong === '1' && enabled('highlightPlaying');

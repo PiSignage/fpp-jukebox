@@ -1,32 +1,5 @@
 <?php
 
-define('JUKEBOX_PLUGIN', 'fpp-jukebox');
-
-define(
-    'JUKEBOX_CONFIG_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox.json'
-);
-
-define(
-    'JUKEBOX_STATS_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-stats.json'
-);
-
-define(
-    'JUKEBOX_QUEUE_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-queue'
-);
-
-define(
-    'JUKEBOX_LOCKOUT_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-lockout.json'
-);
-
-define(
-    'JUKEBOX_ADVANCE_FILE',
-    __DIR__ . '/../../config/plugin.fpp-jukebox-advance.json'
-);
-
 function getEndpointsfppJukebox()
 {
     return array(
@@ -124,7 +97,7 @@ require_once __DIR__ . '/config/config.php';
 
 function jukeboxLoadConfig()
 {
-    return jukeboxReadConfig(JUKEBOX_CONFIG_FILE);
+    return jukeboxReadConfig(jukeboxConfigFile());
 }
 
 
@@ -135,7 +108,7 @@ function jukeboxGetSequences()
     try {
         $stats = jukeboxLoadStats();
     } catch (Throwable $error) {
-        error_log('FPP Jukebox statistics: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (statistics).');
         $stats = ['sequences' => []];
     }
 
@@ -235,7 +208,8 @@ function jukeboxGetFppSequences()
                 'http' => array(
                     'method' => 'GET',
                     'timeout' => 5,
-                    'ignore_errors' => true
+                    'ignore_errors' => true,
+                    'follow_location' => 0
                 )
             )
         );
@@ -291,7 +265,8 @@ function jukeboxGetFppPlaylists()
                 'http' => array(
                     'method' => 'GET',
                     'timeout' => 5,
-                    'ignore_errors' => true
+                    'ignore_errors' => true,
+                    'follow_location' => 0
                 )
             )
         );
@@ -341,7 +316,8 @@ function jukeboxGetFppVideos()
                 'http' => array(
                     'method' => 'GET',
                     'timeout' => 5,
-                    'ignore_errors' => true
+                    'ignore_errors' => true,
+                    'follow_location' => 0
                 )
             )
         );
@@ -618,6 +594,19 @@ function jukeboxGetStatus()
     $contentType = $config['contentType'] ?? 'sequence';
     $contentFilename = jukeboxReportedContentFilename($status, $contentType);
 
+    // Report the actual item inside a playlist without changing the
+    // stricter guest-content identity used for playback verification.
+    $currentFilename = '';
+    if ($playing) {
+        $mediaFilename = ($status['media_playing'] ?? true) === true
+            ? jukeboxFilenameFromPath($status['current_song'] ?? '') : '';
+        $currentFilename = $contentType === 'video' ? $mediaFilename
+            : jukeboxFilenameFromPath($status['current_sequence'] ?? '');
+        if ($contentType !== 'video' && $currentFilename === '') {
+            $currentFilename = $mediaFilename;
+        }
+    }
+
     $millisecondsElapsed = null;
     $secondsRemaining = null;
     if ($statusName === 'playing') {
@@ -654,6 +643,7 @@ function jukeboxGetStatus()
         'playlist' => $playlist,
         'backgroundPlaying' => $backgroundPlaying,
         'contentFilename' => $contentFilename,
+        'currentFilename' => $currentFilename,
         // 'fppStatus' => $status,
         'milliseconds_elapsed' => $millisecondsElapsed,
         'seconds_remaining' => $secondsRemaining,
@@ -694,6 +684,9 @@ function jukeboxPlaybackUrl($filename, $contentType, $backgroundType, $hasBackgr
 
 function jukeboxPlay()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     // Prevent concurrent playback requests.
     $playbackLock = jukeboxAcquirePlaybackLock();
 
@@ -887,7 +880,7 @@ function jukeboxPlay()
         if (!jukeboxStartSharedLockout(
             $config['lockoutSeconds'] ?? 30
         )) {
-            error_log(
+            jukeboxLog(
                 'FPP Jukebox: Unable to reserve shared lockout.'
             );
 
@@ -1012,7 +1005,8 @@ function jukeboxFppRequest($url, $timeout = 5)
         'http' => [
             'method' => 'GET',
             'timeout' => $timeout,
-            'ignore_errors' => true
+            'ignore_errors' => true,
+            'follow_location' => 0
         ]
     ]);
 
@@ -1041,13 +1035,7 @@ function jukeboxFppRequest($url, $timeout = 5)
         $httpCode < 300;
 
     if (!$success) {
-        error_log(
-            'FPP Jukebox API error: ' .
-                $url .
-                ' | HTTP: ' . $httpCode .
-                ' | Response: ' .
-                ($response === false ? 'FALSE' : $response)
-        );
+        jukeboxLog('Local FPP request failed (HTTP ' . $httpCode . ').');
     }
 
     return [
@@ -1057,6 +1045,49 @@ function jukeboxFppRequest($url, $timeout = 5)
     ];
 }
 
+/** Write only curated messages to FPP's single plugin log. */
+function jukeboxLog($message)
+{
+    global $settings;
+    $directory = rtrim($settings['logDirectory'] ?? (jukeboxMediaDirectory() . '/logs'), '/\\');
+    $path = $directory . '/plugin-fpp-jukebox.log';
+    if (is_dir($directory) && !is_link($path)) {
+        @file_put_contents($path, '[' . date('Y-m-d H:i:s') . '] ' . $message . PHP_EOL,
+            FILE_APPEND | LOCK_EX);
+    }
+}
+
+/** Reject simple cross-site POSTs, including forms and no-CORS fetches. */
+function jukeboxMutationRejection()
+{
+    if (!jukeboxRequestOriginAllowed($_SERVER)) {
+        return [403, 'Cross-origin jukebox requests are not allowed.'];
+    }
+    $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    if ($contentType !== 'application/json') {
+        return [415, 'Jukebox POST requests require application/json.'];
+    }
+    return null;
+}
+
+/** Volatile state is deliberately not persisted across device reboots. */
+function jukeboxRuntimeDirectory()
+{
+    return '/dev/shm/fpp-jukebox';
+}
+
+function jukeboxEnsureRuntimeDirectory()
+{
+    $directory = jukeboxRuntimeDirectory();
+    if (is_link($directory)) {
+        return false;
+    }
+    if (!is_dir($directory)) {
+        @mkdir($directory, 0755);
+    }
+    return !is_link($directory) && is_dir($directory) && is_writable($directory);
+}
+
 /**
  * Acquire an exclusive jukebox playback lock.
  *
@@ -1064,17 +1095,31 @@ function jukeboxFppRequest($url, $timeout = 5)
  */
 function jukeboxAcquirePlaybackLock()
 {
-    $lockFile = sys_get_temp_dir() . '/fpp-jukebox-playback.lock';
+    // On a fresh boot the RAM directory is empty. Create it on demand even
+    // on installations that do not have Jukebox Online enabled.
+    if (!is_file(jukeboxDataFile('storage-v2.ready')) || !jukeboxEnsureRuntimeDirectory()) {
+        return false;
+    }
+    $lockFile = jukeboxRuntimeDirectory() . '/playback.lock';
+    if (is_link($lockFile)) {
+        return false;
+    }
 
     $handle = @fopen($lockFile, 'c');
 
     if ($handle === false) {
-        error_log('FPP Jukebox: Unable to open playback lock file.');
+        jukeboxLog('FPP Jukebox: Unable to open playback lock file.');
         return false;
     }
 
     // Non-blocking exclusive lock.
     if (!flock($handle, LOCK_EX | LOCK_NB)) {
+        fclose($handle);
+        return false;
+    }
+
+    if (!is_file(jukeboxDataFile('storage-v2.ready'))) {
+        flock($handle, LOCK_UN);
         fclose($handle);
         return false;
     }
@@ -1161,11 +1206,7 @@ function jukeboxVerifyPlayback(
         }
     } while (microtime(true) < $deadline);
 
-    error_log(
-        'FPP Jukebox: Playback verification failed. ' .
-            'Expected sequence: ' . $expectedSequence .
-            ' | Timeout: ' . $timeoutMs . 'ms'
-    );
+    jukeboxLog('Playback verification failed.');
 
     return false;
 }
@@ -1223,20 +1264,14 @@ function jukeboxIsWithinSchedule($config, $timestamp = null)
     return false;
 }
 
-/**
- * Load jukebox statistics.
- *
- * Missing statistics are returned as defaults without writing a file.
- *
- * @return array
- */
+/** Record a removed waiting entry, never an already committed handoff. */
 function jukeboxRecordCancellation($item)
 {
     if (empty($item['sequence'])) return;
     try {
         jukeboxInsertActivity(jukeboxStatsDatabase(), ['timestamp' => time(), 'sequence' => $item['sequence'], 'kind' => 'cancelled', 'requestId' => $item['requestId'] ?? null]);
     } catch (Throwable $error) {
-        error_log('FPP Jukebox cancellation statistics: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (cancellation statistics).');
     }
 }
 
@@ -1286,7 +1321,7 @@ function jukeboxGetStatisticsActivity()
         if ($more) array_pop($rows);
         return json(['success' => true, 'activity' => $rows, 'eventCounts' => $eventCounts, 'nextBefore' => $more ? (int)end($rows)['id'] : null]);
     } catch (Throwable $error) {
-        error_log('FPP Jukebox activity: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (activity).');
         return jukeboxError('Statistics storage unavailable.', 503);
     }
 }
@@ -1297,7 +1332,35 @@ function jukeboxStatsDatabase()
     if ($db !== null) {
         return $db;
     }
-    $connection = new PDO('sqlite:' . preg_replace('/\.json$/', '.sqlite', JUKEBOX_STATS_FILE));
+    // Use the GC2 durable data layout and refuse to initialise before
+    // storage migration or while an ambiguous legacy SQLite copy exists.
+    if (!is_file(jukeboxDataFile('storage-v2.ready'))) {
+        throw new RuntimeException('Jukebox storage not ready');
+    }
+    foreach (array_unique([dirname(jukeboxConfigFile()), jukeboxMediaDirectory() . '/config']) as $directory) {
+        $legacyDatabase = $directory . '/plugin.fpp-jukebox-stats.sqlite';
+        foreach (['', '-journal', '-wal', '-shm'] as $suffix) {
+            if (file_exists($legacyDatabase . $suffix) || is_link($legacyDatabase . $suffix)) {
+                throw new RuntimeException('Legacy statistics database requires migration');
+            }
+        }
+    }
+    $path = jukeboxDataFile('stats.sqlite');
+    foreach (['', '-journal', '-wal', '-shm'] as $suffix) {
+        if (is_link($path . $suffix) || (file_exists($path . $suffix) && !is_file($path . $suffix))) {
+            throw new RuntimeException('Unsafe statistics storage');
+        }
+    }
+    $legacy = jukeboxDataFile('stats.json');
+    if (is_link($legacy) || (file_exists($legacy) && !is_file($legacy))) {
+        throw new RuntimeException('Unsafe legacy statistics storage');
+    }
+    $previousUmask = umask(0077);
+    try {
+        $connection = new PDO('sqlite:' . $path);
+    } finally {
+        umask($previousUmask);
+    }
     $connection->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $connection->exec('PRAGMA busy_timeout = 3000');
     // An initialized database does not need a migration write lock on reads.
@@ -1312,8 +1375,8 @@ function jukeboxStatsDatabase()
             $connection->exec('CREATE TABLE stats_metadata (id INTEGER PRIMARY KEY CHECK(id = 1), payload TEXT NOT NULL)');
             $connection->exec('CREATE TABLE stats_daily (day TEXT PRIMARY KEY, payload TEXT NOT NULL)');
             $legacy = ['totalPlays' => 0, 'sequences' => [], 'daily' => []];
-            if (file_exists(JUKEBOX_STATS_FILE)) {
-                $raw = file_get_contents(JUKEBOX_STATS_FILE);
+            if (file_exists(jukeboxDataFile('stats.json'))) {
+                $raw = file_get_contents(jukeboxDataFile('stats.json'));
                 if ($raw === false) {
                     throw new RuntimeException('Cannot read legacy statistics');
                 }
@@ -1413,7 +1476,7 @@ function jukeboxSaveStats($stats, $activity = null, $resetActivity = false)
             throw $error;
         }
     } catch (Throwable $error) {
-        error_log('FPP Jukebox statistics: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (statistics).');
         return false;
     }
 }
@@ -1447,7 +1510,7 @@ function jukeboxRecordAcceptedRequest($sequence, $queueLength, $requestId = null
         $stats['requestDetailSince'] ??= $now;
         return jukeboxSaveStats($stats, ['timestamp' => $now, 'sequence' => $sequence, 'kind' => 'accepted', 'queueDepth' => $queueLength, 'requestId' => $requestId]);
     } catch (Throwable $error) {
-        error_log('FPP Jukebox request statistics: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (request statistics).');
         return false;
     }
 }
@@ -1461,7 +1524,7 @@ function jukeboxRecordPlay($sequence, $advanceToken = null, $queuedAt = null, $r
     try {
         $stats = jukeboxLoadStats();
     } catch (Throwable $error) {
-        error_log('FPP Jukebox statistics: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (statistics).');
         return false;
     }
 
@@ -1552,7 +1615,7 @@ function jukeboxGetStatistics()
     try {
         $stats = jukeboxLoadStats();
     } catch (Throwable $error) {
-        error_log('FPP Jukebox statistics: ' . $error->getMessage());
+        jukeboxLog('Statistics operation failed (statistics).');
         return jukeboxError('Statistics storage unavailable.', 503);
     }
 
@@ -1687,6 +1750,9 @@ function jukeboxGetStatistics()
 
 function jukeboxResetStatistics()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     // Serialize resets with the read/modify/write in jukeboxRecordPlay().
     $playbackLock = jukeboxAcquirePlaybackLock();
     if ($playbackLock === false) {
@@ -1716,6 +1782,13 @@ function jukeboxResetStatistics()
             return jukeboxError('Unable to reset jukebox statistics.');
         }
 
+        // The original JSON was retained as a migration archive. A reset
+        // explicitly deletes it as well as the active SQLite history.
+        $archive = jukeboxDataFile('stats.json');
+        if ((file_exists($archive) || is_link($archive)) && !@unlink($archive)) {
+            jukeboxLog('Statistics reset could not remove the legacy archive.');
+            return jukeboxError('Statistics reset could not remove the legacy archive.', 503);
+        }
         return json(array('success' => true));
     } finally {
         jukeboxReleasePlaybackLock($playbackLock);
@@ -1730,11 +1803,11 @@ function jukeboxResetStatistics()
 
 function jukeboxLoadQueue()
 {
-    if (!file_exists(JUKEBOX_QUEUE_FILE)) {
+    if (!file_exists(jukeboxDataFile('queue.json'))) {
         return array();
     }
 
-    $contents = @file_get_contents(JUKEBOX_QUEUE_FILE);
+    $contents = @file_get_contents(jukeboxDataFile('queue.json'));
     if ($contents === false) {
         return null;
     }
@@ -1759,7 +1832,7 @@ function jukeboxLoadQueue()
  */
 function jukeboxSaveQueue($queue)
 {
-    return jukeboxAtomicWriteJson(JUKEBOX_QUEUE_FILE, array_values($queue));
+    return jukeboxAtomicWriteJson(jukeboxDataFile('queue.json'), array_values($queue));
 }
 
 /** Shared atomic storage for queue, statistics and lockout snapshots. */
@@ -1771,6 +1844,18 @@ function jukeboxAtomicWriteJson($path, $value)
         return false;
     }
 
+    return jukeboxAtomicWriteContents($path, $encoded);
+}
+
+/** Save the complete Jukebox configuration as standalone JSON. */
+function jukeboxSaveConfig($path, array $config)
+{
+    $encoded = json_encode((object)$config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    return $encoded !== false && jukeboxAtomicWriteContents($path, $encoded . "\n");
+}
+
+function jukeboxAtomicWriteContents($path, $encoded)
+{
     $temporary = @tempnam(dirname($path), '.jukebox-state-');
     if ($temporary === false) {
         return false;
@@ -1784,11 +1869,11 @@ function jukeboxAtomicWriteJson($path, $value)
             return false;
         }
 
-        // Match ordinary file creation permissions on the initial save,
+        // Use private permissions on initial saves,
         // and preserve the existing file's mode on subsequent updates.
         $mode = is_file($path)
             ? @fileperms($path)
-            : (0666 & ~umask());
+            : 0600;
         if ($mode !== false) {
             @chmod($temporary, $mode & 0777);
         }
@@ -1834,6 +1919,13 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
     }
 
     try {
+        // Do not create competing settings if the updated source was loaded
+        // before the migration hook (or if the hook found a conflict).
+        $legacy = jukeboxLegacyConfigFile($configFile);
+        if ($legacy !== null && (file_exists($legacy) || is_link($legacy))) {
+            return ['success' => false, 'httpCode' => 503,
+                'message' => 'Run the Jukebox installer to migrate existing settings before saving.'];
+        }
         $oldConfig = jukeboxReadConfig($configFile);
         $queueEnabled = !empty($newConfig['queueEnabled']);
         $effectiveConfig = jukeboxMergeConfig($newConfig);
@@ -1846,7 +1938,7 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
                 'message' => 'Unable to clear the old queue. Previous settings remain active.'];
         }
 
-        if (!jukeboxAtomicWriteJson($configFile, $newConfig)) {
+        if (!jukeboxSaveConfig($configFile, $newConfig)) {
             return ['success' => false, 'httpCode' => 400,
                 'message' => 'Unable to save jukebox settings.'];
         }
@@ -2042,10 +2134,10 @@ function jukeboxAdvanceIsDistinct($plan)
  */
 function jukeboxLoadAdvanceState()
 {
-    if (!file_exists(JUKEBOX_ADVANCE_FILE)) {
+    if (!file_exists(jukeboxDataFile('advance.json'))) {
         return [];
     }
-    $raw = @file_get_contents(JUKEBOX_ADVANCE_FILE);
+    $raw = @file_get_contents(jukeboxDataFile('advance.json'));
     $state = $raw === false ? null : json_decode($raw, true);
     if ($state === [] && is_array(json_decode($raw))) {
         return [];
@@ -2083,7 +2175,7 @@ function jukeboxAdvanceAdminNotice()
 
 function jukeboxSaveAdvanceState($state)
 {
-    return jukeboxAtomicWriteJson(JUKEBOX_ADVANCE_FILE, $state);
+    return jukeboxAtomicWriteJson(jukeboxDataFile('advance.json'), $state);
 }
 
 /**
@@ -2175,6 +2267,9 @@ function jukeboxReconcileAdvance($state, $status)
  */
 function jukeboxProcessAdvanceQueue()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     $lock = jukeboxAcquirePlaybackLock();
     if ($lock === false) {
         return jukeboxPlaybackBusyError();
@@ -2276,6 +2371,9 @@ function jukeboxProcessAdvanceQueue()
 
 function jukeboxPlayNextQueued()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     // Prevent concurrent playback and queue processing.
     $playbackLock = jukeboxAcquirePlaybackLock();
 
@@ -2425,7 +2523,7 @@ function jukeboxPlayNextQueued()
             );
 
             if (!jukeboxSaveQueue($queue)) {
-                error_log('FPP Jukebox: Unable to restore failed queued selection.');
+                jukeboxLog('FPP Jukebox: Unable to restore failed queued selection.');
                 return jukeboxError('Unable to restore the queued selection after playback failed.');
             }
 
@@ -2477,13 +2575,15 @@ function jukeboxGetQueue()
     // particular row is committed, even when duplicate titles exist.
     $advanceState = jukeboxLoadAdvanceState();
     foreach ($queue as &$item) {
-        if (is_array($item) && isset($item['advanceToken'])) {
-            if (is_array($advanceState) && $advanceState !== [] &&
-                $item['advanceToken'] === $advanceState['token']) {
-                $item['committed'] = true;
-            }
-            unset($item['advanceToken']);
+        if (!is_array($item)) {
+            continue;
         }
+        if (isset($item['advanceToken']) && is_array($advanceState) && $advanceState !== [] &&
+            $item['advanceToken'] === $advanceState['token']) {
+            $item['committed'] = true;
+        }
+        // These are private bookkeeping fields, not touchscreen/Online data.
+        unset($item['advanceToken'], $item['requestId'], $item['queuedAt']);
     }
     unset($item);
 
@@ -2498,6 +2598,9 @@ function jukeboxGetQueue()
 // Remove queue item
 function jukeboxRemoveQueueItem()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     $input =
         json_decode(
             file_get_contents('php://input'),
@@ -2658,6 +2761,9 @@ function jukeboxIsBackgroundPlaying()
  */
 function jukeboxClearQueueApi()
 {
+    if (($rejection = jukeboxMutationRejection()) !== null) {
+        return jukeboxError($rejection[1], $rejection[0]);
+    }
     $playbackLock = jukeboxAcquirePlaybackLock();
 
     if ($playbackLock === false) {
@@ -2708,12 +2814,12 @@ function jukeboxClearQueueApi()
  */
 function jukeboxGetLockoutRemaining()
 {
-    if (!is_file(JUKEBOX_LOCKOUT_FILE)) {
+    if (!is_file(jukeboxRuntimeDirectory() . '/lockout.json')) {
         return 0;
     }
 
     $data = json_decode(
-        @file_get_contents(JUKEBOX_LOCKOUT_FILE),
+        @file_get_contents(jukeboxRuntimeDirectory() . '/lockout.json'),
         true
     );
 
@@ -2737,7 +2843,7 @@ function jukeboxStartSharedLockout($seconds)
         'expiresAt' => time() + $seconds
     ];
 
-    return jukeboxAtomicWriteJson(JUKEBOX_LOCKOUT_FILE, $data);
+    return jukeboxEnsureRuntimeDirectory() && jukeboxAtomicWriteJson(jukeboxRuntimeDirectory() . '/lockout.json', $data);
 }
 
 /**

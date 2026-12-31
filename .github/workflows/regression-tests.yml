@@ -69,3 +69,58 @@ jobs:
         run: node --check www/js/jukebox.js
       - name: Run JavaScript regression suite
         run: npm test
+
+  lifecycle:
+    name: FPP lifecycle hooks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check native FPP hook permissions and shell syntax
+        run: |
+          set -euo pipefail
+          for hook in scripts/fpp_install.sh scripts/fpp_uninstall.sh scripts/postStart.sh scripts/preStop.sh scripts/paths.sh scripts/logging.sh; do
+            test "$(git ls-files -s "$hook" | cut -d ' ' -f 1)" = 100755
+            test -x "$hook"
+            bash -n "$hook"
+          done
+          for script in online/*.sh; do
+            test "$(git ls-files -s "$script" | cut -d ' ' -f 1)" = 100755
+            test -x "$script"
+            bash -n "$script"
+          done
+      - name: Exercise isolated Online lifecycle and cleanup
+        run: |
+          python3 tests/lifecycle_test.py
+          python3 tests/storage_test.py
+          python3 tests/metadata_test.py
+
+
+  online-python:
+    name: Online Python (WebSockets ${{ matrix.websockets }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.11'
+            websockets: '10.4'
+            pillow: '9.4.0'
+          - python: '3.13'
+            websockets: '15.0.1'
+            pillow: '11.3.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install distribution-compatible test versions
+        run: python -m pip install "websockets==${{ matrix.websockets }}" "Pillow==${{ matrix.pillow }}"
+      - name: Verify dependencies and run Online regressions
+        run: |
+          python online/check-dependencies.py
+          python -m unittest discover -s online
