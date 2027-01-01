@@ -105,14 +105,18 @@ function jukeboxLoadConfig()
 function jukeboxGetSequences()
 {
     $config = jukeboxLoadConfig();
+    $statsAvailable = true;
     try {
         $stats = jukeboxLoadStats();
     } catch (Throwable $error) {
         jukeboxLog('Statistics operation failed (statistics).');
         $stats = ['sequences' => []];
+        $statsAvailable = false;
     }
 
     $sequences = array();
+    $categorySettings = $config['categories'];
+    $categoryAssignments = array_column($categorySettings['assignments'], 'categoryIds', 'sequence');
 
     // Minimum plays required for Most Popular badge
     $minimumPlays = 5;
@@ -156,7 +160,8 @@ function jukeboxGetSequences()
             'artwork' => $artwork,
             'order' => (int)$sequence['order'],
             'mostPopular' => false,
-            'playCount' => $playCount
+            'playCount' => $playCount,
+            'categoryIds' => $categoryAssignments[$sequence['sequence']] ?? []
         );
     }
 
@@ -190,10 +195,130 @@ function jukeboxGetSequences()
         $sequences[$mostPopularIndex]['mostPopular'] = true;
     }
 
+    $categoryItems = jukeboxApplyAutomaticCategories(
+        $sequences, $config, $statsAvailable ? $stats : null, time()
+    );
+
     return json(array(
         'success' => true,
-        'sequences' => $sequences
+        'sequences' => $sequences,
+        'categories' => [
+            'enabled' => $categorySettings['enabled'],
+            'showCounts' => $categorySettings['showCounts'],
+            'items' => $categoryItems,
+            'display' => $categorySettings['display'],
+            'automatic' => $categorySettings['automatic'],
+        ]
     ));
+}
+
+/**
+ * Automatic memberships are derived from the already-filtered guest catalogue.
+ * Never persist them as manual assignments or change the playback order.
+ */
+function jukeboxApplyAutomaticCategories(array &$songs, array $config, ?array $stats, int $now): array
+{
+    $settings = $config['categories'];
+    $items = $settings['items'];
+    if (!$settings['enabled'] || !in_array(true, $settings['automatic'], true)) {
+        return $items;
+    }
+
+    $today = date('Y-m-d', $now);
+    $allTime = $stats['sequences'] ?? null;
+    $daily = $stats['daily'] ?? null;
+    $todayCounts = null;
+    if (is_array($daily)) {
+        if (!array_key_exists($today, $daily)) {
+            $todayCounts = [];
+        } elseif (is_array($daily[$today])) {
+            $todayCounts = $daily[$today]['sequences'] ?? null;
+        }
+    }
+    $added = [];
+    foreach ($config['sequences'] as $row) {
+        if (is_array($row) && jukeboxIsValidContentFilename($row['sequence'] ?? null)
+            && isset($row['categoryAddedAt'])) $added[$row['sequence']] = $row['categoryAddedAt'];
+    }
+    $rank = static function (array $counts) use ($songs): array {
+        $ranked = [];
+        foreach ($songs as $index => $song) {
+            $count = $counts[$song['id']] ?? 0;
+            if (is_numeric($count) && (int)$count > 0) $ranked[$index] = (int)$count;
+        }
+        // PHP 8 stable sort preserves catalogue order for tied counts.
+        arsort($ranked, SORT_NUMERIC);
+        return array_keys(array_slice($ranked, 0, 5, true));
+    };
+    $definitions = [
+        'mostPopular' => ['auto-most-popular', 'Most Popular'],
+        'trendingToday' => ['auto-trending-today', 'Trending Today'],
+        'recentlyAdded' => ['auto-recently-added', 'Recently Added'],
+        'notPlayedToday' => ['auto-not-played-today', 'Not Played Today'],
+    ];
+    $usedNames = array_map(static fn ($item) => strtolower($item['name']), $items);
+    foreach ($definitions as $key => [$id, $name]) {
+        if (!$settings['automatic'][$key]) continue;
+        $indices = [];
+        if ($key === 'mostPopular' && is_array($allTime)) {
+            $indices = $rank($allTime);
+        } elseif ($key === 'trendingToday' && is_array($todayCounts)) {
+            $indices = $rank($todayCounts);
+        } elseif ($key === 'notPlayedToday' && is_array($todayCounts)) {
+            foreach ($songs as $index => $song) {
+                $count = $todayCounts[$song['id']] ?? 0;
+                if (is_numeric($count) && (int)$count === 0) $indices[] = $index;
+            }
+        } elseif ($key === 'recentlyAdded') {
+            foreach ($songs as $index => $song) {
+                $timestamp = $added[$song['id']] ?? null;
+                if (is_int($timestamp) && $timestamp > 0 &&
+                    $timestamp <= $now && $timestamp >= $now - 7 * 86400) $indices[] = $index;
+            }
+        }
+        // A manual category with the same name remains intact.
+        $label = $name;
+        for ($suffix = 1; in_array(strtolower($label), $usedNames, true); $suffix++) {
+            $label = $name . ($suffix === 1 ? ' (Auto)' : ' (Auto ' . $suffix . ')');
+        }
+        $usedNames[] = strtolower($label);
+        $items[] = ['id' => $id, 'name' => $label];
+        foreach ($indices as $index) {
+            $songs[$index]['categoryIds'][] = $id;
+        }
+    }
+    return $items;
+}
+
+/** Date only newly selectable songs; do not invent dates for older shows. */
+function jukeboxTrackCategoryAddedDates(array $oldConfig, array $newConfig, int $now): array
+{
+    if (!isset($newConfig['sequences']) || !is_array($newConfig['sequences']) ||
+        !array_is_list($newConfig['sequences'])) return $newConfig;
+    $oldRows = [];
+    foreach ($oldConfig['sequences'] as $row) {
+        if (is_array($row) && jukeboxIsValidContentFilename($row['sequence'] ?? null)) {
+            $oldRows[$row['sequence']] = $row;
+        }
+    }
+    $previousBackground = $oldConfig['backgroundSequence'] ?? '';
+    $nextBackground = $newConfig['backgroundSequence'] ?? '';
+    foreach ($newConfig['sequences'] as &$row) {
+        if (!is_array($row)) continue;
+        unset($row['categoryAddedAt']);
+        $filename = $row['sequence'] ?? null;
+        if (!jukeboxIsValidContentFilename($filename)) continue;
+        $previous = $oldRows[$filename] ?? [];
+        $known = $previous['categoryAddedAt'] ?? null;
+        if (is_int($known) && $known > 0) {
+            $row['categoryAddedAt'] = $known;
+        } elseif (!empty($row['enabled']) && $filename !== $nextBackground &&
+            (empty($previous['enabled']) || $filename === $previousBackground)) {
+            $row['categoryAddedAt'] = $now;
+        }
+    }
+    unset($row);
+    return $newConfig;
 }
 
 // Get sequences available in FPP
@@ -1927,6 +2052,7 @@ function jukeboxSaveAdminConfig($configFile, array $newConfig)
                 'message' => 'Run the Jukebox installer to migrate existing settings before saving.'];
         }
         $oldConfig = jukeboxReadConfig($configFile);
+        $newConfig = jukeboxTrackCategoryAddedDates($oldConfig, $newConfig, time());
         $queueEnabled = !empty($newConfig['queueEnabled']);
         $effectiveConfig = jukeboxMergeConfig($newConfig);
         $oldAvailable = !empty($oldConfig['enabled']) && jukeboxIsWithinSchedule($oldConfig);

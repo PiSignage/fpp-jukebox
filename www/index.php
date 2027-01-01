@@ -23,6 +23,7 @@ if (!headers_sent()) {
     <link
         rel="stylesheet"
         href="<?= htmlspecialchars(jukeboxAssetUrl('www/css/jukebox.css'), ENT_QUOTES, 'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(jukeboxAssetUrl('www/css/category-tabs.css'), ENT_QUOTES, 'UTF-8') ?>">
 
     <style>
         .selection-status {
@@ -39,7 +40,7 @@ if (!headers_sent()) {
             padding: 10px 20px;
         }
 
-        .selection-status:not( :has(#selectionNowPlaying:not([style*="display: none"]))):not( :has(#selectionQueue:not(.d-none))) {
+        .selection-status:not( :has(#selectionNowPlaying:not([style*="display: none"]))):not( :has(#selectionQueue:not(.d-none))):not(:has(#jukeboxCategoryTabs:not([hidden]))) {
             display: none;
         }
     </style>
@@ -70,12 +71,13 @@ if (!headers_sent()) {
             Jukebox
         </div>
 
-        <div class="jukebox-header">
+        <div class="jukebox-header" id="selectionHeader">
             <h1>Choose a Song</h1>
             <p>Select a sequence to play</p>
+            <nav id="jukeboxCategoryTabs" class="jukebox-category-tabs" aria-label="Song categories" hidden></nav>
         </div>
 
-        <div class="selection-status">
+        <div class="selection-status" id="selectionStatus">
             <div
                 id="selectionNowPlaying"
                 class="selection-now-playing"

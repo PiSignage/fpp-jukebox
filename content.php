@@ -2,6 +2,7 @@
 
 require_once 'common.php';
 require_once __DIR__ . '/config/config.php';
+require_once __DIR__ . '/config/assets.php';
 
 $pluginName = "fpp-jukebox";
 
@@ -313,7 +314,16 @@ if (
     }
 
     require_once __DIR__ . '/api.php';
-    $saveResult = jukeboxSaveAdminConfig($configFile, $newConfig);
+    try {
+        $newConfig['categories'] = jukeboxCategoriesFromForm(
+            $_POST['categorySettings'] ?? null,
+            $config['categories']
+        );
+        $saveResult = jukeboxSaveAdminConfig($configFile, $newConfig);
+    } catch (InvalidArgumentException $error) {
+        http_response_code(400);
+        $saveResult = ['success' => false, 'message' => $error->getMessage()];
+    }
 
     // Reflect the actual saved configuration, including partial disk errors.
     $config = jukeboxReadConfig($configFile);
@@ -559,6 +569,7 @@ usort(
 
 ?>
 
+<link rel="stylesheet" href="<?= htmlspecialchars(jukeboxAssetUrl('www/css/category-tabs.css'), ENT_QUOTES, 'UTF-8') ?>">
 <style>
     .sled-btn {
         display: inline-flex;
@@ -670,6 +681,57 @@ usort(
         margin-bottom: 20px;
         font-size: 1.4rem;
     }
+
+    #jukeboxCategoryOptions[hidden],
+    #categoryCustomColours[hidden],
+    #jukeboxCategoryBulk[hidden],
+    .jukebox-category-assignment[hidden] {
+        display: none !important;
+    }
+
+    /* Match the spacing and alignment of the other Jukebox settings. */
+    .jukebox-category-check {
+        clear: both;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-left: 0;
+    }
+
+    .jukebox-category-check > .form-check-input {
+        position: static;
+        margin: 0;
+        float: none;
+        flex: 0 0 auto;
+    }
+
+    label.jukebox-category-check,
+    .jukebox-category-check > .form-check-label {
+        margin: 0;
+    }
+
+    #themePreviewCategoryTabs {
+        --jukebox-card-background: var(--preview-card);
+        --jukebox-text: var(--preview-text);
+        --jukebox-muted: var(--preview-text);
+        --jukebox-accent: var(--preview-accent);
+        --jukebox-accent-text: var(--preview-accent-text);
+        margin: 0 0 12px;
+    }
+
+    #themePreviewCategoryTabs .jukebox-category-tab {
+        font-size: .85rem;
+        min-height: 34px;
+        padding: 6px 10px;
+    }
+
+    .theme-preview-split:has(#themePreviewCategoryTabs:not([hidden])) {
+        grid-template-rows: auto auto 1fr auto;
+    }
+    .theme-preview-split #themePreviewCategoryTabs { grid-column: 2; grid-row: 2; }
+    .theme-preview-split:has(#themePreviewCategoryTabs:not([hidden])) .theme-preview-grid { grid-row: 3 / span 2; }
+    .theme-preview-split:has(#themePreviewCategoryTabs:not([hidden])) .theme-preview-panel { grid-column: 1; grid-row: 2 / span 2; }
+    .theme-preview-split:has(#themePreviewCategoryTabs:not([hidden])) .theme-preview-button { grid-column: 1; grid-row: 4; }
 
     .theme-preview-grid {
         display: grid;
@@ -866,7 +928,7 @@ usort(
     </p>
 
     <p>
-        Quick Jumps: <a href="#theme">Theme</a> - <a href="#current-queue">Current Queue</a> - <a href="#statistics">Statistics</a>
+        Quick Jumps: <a href="#theme">Theme</a> - <a href="#categories">Categories</a> - <a href="#current-queue">Current Queue</a> - <a href="#statistics">Statistics</a>
     </p>
 
     <p>
@@ -1549,6 +1611,7 @@ usort(
                                     <span>14:35</span>
                                 </div>
 
+                                <div id="themePreviewCategoryTabs" class="jukebox-category-tabs" aria-label="Sample category tabs" hidden></div>
                                 <div class="theme-preview-grid">
                                     <div class="theme-preview-card" data-preview-song="1">
                                         <span class="theme-preview-artwork" aria-hidden="true">♫</span>
@@ -1588,11 +1651,94 @@ usort(
                             </div>
 
                             <small class="form-text text-muted">
-                                Preview follows the selected layout, status options and theme colours. Save settings to apply
+                                Preview follows the selected layout, category settings, status options and theme colours using sample songs and counts. Save settings to apply
                                 the theme to the jukebox.
                             </small>
                         </div>
                     </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mb-3" id="categories">
+            <div class="card-header">Song Categories</div>
+            <div class="card-body">
+                <input type="hidden" name="categorySettings" id="jukeboxCategorySettings"
+                    value="<?= htmlspecialchars(json_encode($config['categories'], JSON_THROW_ON_ERROR), ENT_QUOTES, 'UTF-8') ?>">
+                <div class="form-check jukebox-category-check mb-2">
+                    <input class="form-check-input" type="checkbox" id="jukeboxCategoriesEnabled"
+                        <?= $config['categories']['enabled'] ? 'checked' : '' ?>>
+                    <label class="form-check-label" for="jukeboxCategoriesEnabled">Enable category tabs</label>
+                </div>
+                <div id="jukeboxCategoryOptions" <?= $config['categories']['enabled'] ? '' : 'hidden' ?>>
+                    <div class="form-check jukebox-category-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="jukeboxCategoryCounts"
+                            <?= $config['categories']['showCounts'] ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="jukeboxCategoryCounts">Show song counts on category tabs</label>
+                    </div>
+                    <div class="row mb-3">
+                        <?php foreach ([
+                            'alignment' => ['Tab alignment', ['left' => 'Left', 'centre' => 'Centre']],
+                            'style' => ['Tab appearance', ['rounded' => 'Rounded buttons', 'pill' => 'Pill-shaped buttons', 'underline' => 'Underline tabs']],
+                            'colourMode' => ['Tab colours', ['theme' => 'Inherit theme', 'custom' => 'Custom colours']],
+                            'resetAfterSeconds' => ['Reset category after inactivity', [0 => 'Never', 30 => '30 seconds', 60 => '60 seconds', 120 => '2 minutes', 300 => '5 minutes', 600 => '10 minutes']],
+                        ] as $key => [$label, $options]): ?>
+                            <div class="col-md-6 mb-2">
+                                <label class="form-label" for="categoryDisplay-<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                                <select class="form-select" id="categoryDisplay-<?= $key ?>">
+                                    <?php foreach ($options as $value => $description): ?>
+                                        <option value="<?= htmlspecialchars((string)$value) ?>" <?= $config['categories']['display'][$key] === $value ? 'selected' : '' ?>><?= htmlspecialchars($description) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="row mb-3" id="categoryCustomColours" <?= $config['categories']['display']['colourMode'] === 'custom' ? '' : 'hidden' ?>>
+                        <?php foreach ([
+                            'background' => 'Inactive tab background', 'text' => 'Inactive tab text',
+                            'activeBackground' => 'Active tab colour / underline', 'activeText' => 'Active text (filled tabs)',
+                        ] as $key => $label): ?>
+                            <div class="col-md-3 mb-2">
+                                <label class="form-label" for="categoryDisplay-<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                                <input type="color" class="form-control form-control-color" id="categoryDisplay-<?= $key ?>" value="<?= htmlspecialchars($config['categories']['display'][$key]) ?>">
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php foreach ([
+                        'sticky' => 'Keep tabs visible while scrolling',
+                        'remember' => 'Remember selected category when returning after playback or lockout',
+                    ] as $key => $label): ?>
+                        <div class="form-check jukebox-category-check mb-2">
+                            <input class="form-check-input" type="checkbox" id="categoryDisplay-<?= $key ?>" <?= $config['categories']['display'][$key] ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="categoryDisplay-<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                        </div>
+                    <?php endforeach; ?>
+                    <hr>
+                    <h5>Automatic categories</h5>
+                    <p class="form-text">Automatically populated from confirmed plays and newly selectable songs. Empty categories are hidden. No song assignments are required.</p>
+                    <?php foreach ([
+                        'mostPopular' => 'Most Popular — up to five songs with the most all-time plays',
+                        'trendingToday' => 'Trending Today — up to five songs with the most plays today',
+                        'recentlyAdded' => 'Recently Added — songs first made selectable in the last seven days (dates recorded from this update)',
+                        'notPlayedToday' => 'Not Played Today — songs with no confirmed plays today',
+                    ] as $key => $label): ?>
+                        <div class="form-check jukebox-category-check mb-2">
+                            <input class="form-check-input" type="checkbox" id="categoryAutomatic-<?= $key ?>" <?= $config['categories']['automatic'][$key] ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="categoryAutomatic-<?= $key ?>"><?= htmlspecialchars($label) ?></label>
+                        </div>
+                    <?php endforeach; ?>
+                    <hr>
+                    <h5>Manual categories</h5>
+                    <p class="form-text">All Songs is always available. Only categories with selectable songs appear on the touchscreen.</p>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                        <input class="form-control" id="jukeboxNewCategory" type="text" maxlength="60"
+                            style="max-width: 300px" placeholder="New category name" aria-label="New category name">
+                        <button type="button" class="btn btn-primary" id="jukeboxAddCategory">Add Category</button>
+                    </div>
+                    <div id="jukeboxCategoryMessage" class="text-danger mb-2" role="alert" hidden></div>
+                    <div id="jukeboxCategoryList"></div>
+                    <noscript>Enable JavaScript to manage categories.</noscript>
+                    <small class="form-text text-muted">Use the arrows to set the tab order. Rename or remove categories here, then assign songs below. Changes are applied when you save Jukebox settings.</small>
                 </div>
             </div>
         </div>
@@ -1610,6 +1756,19 @@ usort(
             </div>
 
             <div class="card-body">
+                <div id="jukeboxCategoryBulk" class="mb-3" hidden>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <strong>Bulk category assignment</strong>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="jukeboxCategorySelectAll">Select all</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="jukeboxCategorySelectNone">Clear selection</button>
+                        <span id="jukeboxCategorySelectedCount" aria-live="polite">0 selected</span>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <select id="jukeboxBulkCategory" class="form-select" style="max-width: 250px" aria-label="Bulk category"></select>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="jukeboxBulkAdd" disabled>Add to category</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="jukeboxBulkRemove" disabled>Remove from category</button>
+                    </div>
+                </div>
                 <div id="jukeboxSequenceList">
 
                     <?php foreach (
@@ -1774,6 +1933,19 @@ usort(
 
                                 </div>
 
+                                <div class="jukebox-category-assignment mt-3" hidden>
+                                    <div class="d-flex flex-wrap align-items-start gap-3">
+                                        <label class="form-check-label jukebox-category-check">
+                                            <input type="checkbox" class="form-check-input jukebox-category-select-song">
+                                            <span>Select for bulk assignment</span>
+                                        </label>
+                                        <details class="flex-grow-1">
+                                            <summary class="jukebox-category-summary">Categories (0)</summary>
+                                            <div class="jukebox-category-song-options d-flex flex-wrap gap-3 mt-2"></div>
+                                        </details>
+                                    </div>
+                                </div>
+
                             </div>
 
                         </div>
@@ -1866,6 +2038,7 @@ usort(
 </div>
 
 
+<script src="<?= htmlspecialchars(jukeboxAssetUrl('js/category-admin.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 <script>
     var pluginName = '<?php echo $pluginName; ?>';
     const API_BASE = '/api/plugin/fpp-jukebox';
@@ -2107,6 +2280,8 @@ usort(
                         if (order) {
                             order.value = index;
                         }
+                        const enabled = row.querySelector('input[name^="sequenceEnabled["]');
+                        if (enabled) enabled.name = 'sequenceEnabled[' + index + ']';
 
                     }
                 );

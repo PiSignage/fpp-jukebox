@@ -53,6 +53,7 @@ function jukeboxDefaultConfig()
             "hideClock" => false,
             "hideAttractScreen" => false,
         ],
+        'categories' => jukeboxDefaultCategories(),
         'sequences' => array()
     );
 }
@@ -105,6 +106,8 @@ function jukeboxMergeConfig(array $saved)
             $config['ui'][$key] = $defaults['ui'][$key];
         }
     }
+
+    $config['categories'] = jukeboxNormaliseCategories($saved['categories'] ?? null);
 
     return $config;
 }
@@ -303,4 +306,153 @@ function jukeboxRequestOriginAllowed(array $server, bool $requireBrowserProof = 
 function jukeboxFormText($value, string $fallback = ''): string
 {
     return is_string($value) ? trim($value) : $fallback;
+}
+
+
+/** Ordered category definitions and filename-based assignments. */
+function jukeboxDefaultCategories(): array
+{
+    return [
+        'enabled' => false, 'showCounts' => false, 'items' => [], 'assignments' => [],
+        'display' => [
+            'alignment' => 'left', 'style' => 'rounded', 'colourMode' => 'theme',
+            'background' => '#222222', 'text' => '#ffffff',
+            'activeBackground' => '#ffffff', 'activeText' => '#000000',
+            'sticky' => false, 'remember' => true, 'resetAfterSeconds' => 60,
+        ],
+        'automatic' => ['mostPopular' => false, 'trendingToday' => false,
+            'recentlyAdded' => false, 'notPlayedToday' => false],
+    ];
+}
+
+/**
+ * Tolerate malformed saved data; reject invalid admin submissions instead of
+ * silently losing categories or assignments. IDs remain stable across renames.
+ */
+function jukeboxNormaliseCategories($value, bool $strict = false): array
+{
+    $result = jukeboxDefaultCategories();
+    $invalid = static function (string $message) use ($strict): void {
+        if ($strict) {
+            throw new InvalidArgumentException($message);
+        }
+    };
+    if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+        $invalid('Invalid category settings.');
+        return $result;
+    }
+
+    foreach (['enabled', 'showCounts'] as $key) {
+        if (is_bool($value[$key] ?? null)) {
+            $result[$key] = $value[$key];
+        } else {
+            $invalid('Invalid category options.');
+        }
+    }
+
+    // CAT1/CAT2 settings have neither group. New options inherit their
+    // defaults; explicitly malformed submitted values must not be saved.
+    foreach (['display', 'automatic'] as $group) {
+        if (!array_key_exists($group, $value)) continue;
+        if (!is_array($value[$group]) || ($value[$group] !== [] && array_is_list($value[$group]))) {
+            $invalid('Invalid category display or automatic settings.');
+            continue;
+        }
+        foreach ($result[$group] as $key => $default) {
+            if (!array_key_exists($key, $value[$group])) continue;
+            $submitted = $value[$group][$key];
+            if (is_bool($default)) {
+                $valid = is_bool($submitted);
+            } elseif ($key === 'resetAfterSeconds') {
+                $valid = in_array($submitted, [0, 30, 60, 120, 300, 600], true);
+            } elseif ($key === 'alignment') {
+                $valid = in_array($submitted, ['left', 'centre'], true);
+            } elseif ($key === 'style') {
+                $valid = in_array($submitted, ['rounded', 'pill', 'underline'], true);
+            } elseif ($key === 'colourMode') {
+                $valid = in_array($submitted, ['theme', 'custom'], true);
+            } else {
+                $valid = is_string($submitted) && preg_match('/\A#[0-9a-fA-F]{6}\z/', $submitted);
+                if ($valid) $submitted = strtolower($submitted);
+            }
+            if (!$valid) {
+                $invalid('Invalid category option: ' . $key . '.');
+                continue;
+            }
+            $result[$group][$key] = $submitted;
+        }
+    }
+
+    $ids = [];
+    $names = ['all songs' => true];
+    $items = $value['items'] ?? null;
+    if (!is_array($items) || !array_is_list($items)) {
+        $invalid('Invalid category list.');
+        $items = [];
+    }
+    foreach ($items as $item) {
+        $id = is_array($item) ? ($item['id'] ?? null) : null;
+        $name = is_array($item) && is_string($item['name'] ?? null) ? trim($item['name']) : '';
+        $nameKey = function_exists('mb_strtolower') ? mb_strtolower($name, 'UTF-8') : strtolower($name);
+        if (!is_string($id) || !preg_match('/\Acat-[a-z0-9-]{1,64}\z/', $id)
+            || !preg_match('/\A[^\p{Cc}]{1,60}\z/u', $name)
+            || isset($ids[$id]) || isset($names[$nameKey])) {
+            $invalid('Category names must be unique, non-empty and at most 60 characters. All Songs is reserved.');
+            continue;
+        }
+        if (count($result['items']) >= 40) {
+            $invalid('A maximum of 40 categories is supported.');
+            break;
+        }
+        $ids[$id] = true;
+        $names[$nameKey] = true;
+        $result['items'][] = ['id' => $id, 'name' => $name];
+    }
+
+    $assignments = $value['assignments'] ?? null;
+    if (!is_array($assignments) || !array_is_list($assignments)) {
+        $invalid('Invalid song category assignments.');
+        $assignments = [];
+    }
+    $seen = [];
+    foreach ($assignments as $assignment) {
+        $filename = is_array($assignment) ? ($assignment['sequence'] ?? null) : null;
+        $categoryIds = is_array($assignment) ? ($assignment['categoryIds'] ?? null) : null;
+        if (!jukeboxIsValidContentFilename($filename) || isset($seen[$filename])
+            || !is_array($categoryIds) || !array_is_list($categoryIds)) {
+            $invalid('Invalid song category assignment.');
+            continue;
+        }
+        $seen[$filename] = true;
+        $valid = [];
+        foreach ($categoryIds as $id) {
+            if (!is_string($id) || !isset($ids[$id])) {
+                $invalid('A song has an unknown category.');
+                continue;
+            }
+            $valid[$id] = true;
+        }
+        if ($valid !== []) {
+            $result['assignments'][] = ['sequence' => $filename, 'categoryIds' => array_keys($valid)];
+        }
+    }
+    return $result;
+}
+
+/** Parse the complete category editor state as part of the existing admin save. */
+function jukeboxCategoriesFromForm($submitted, array $previous): array
+{
+    // Compatible with older settings pages; a missing field is not a delete.
+    if ($submitted === null) {
+        return $previous;
+    }
+    if (!is_string($submitted)) {
+        throw new InvalidArgumentException('Invalid category settings.');
+    }
+    try {
+        $decoded = json_decode($submitted, true, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException $error) {
+        throw new InvalidArgumentException('Unable to read category settings.');
+    }
+    return jukeboxNormaliseCategories($decoded, true);
 }

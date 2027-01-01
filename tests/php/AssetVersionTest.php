@@ -74,7 +74,7 @@ final class AssetVersionTest extends TestCase
         } finally {
             ob_end_clean();
         }
-        foreach (['www/css/jukebox.css', 'www/js/jukebox.js', 'www/js/qrcode.min.js'] as $path) {
+        foreach (['www/css/jukebox.css', 'www/css/category-tabs.css', 'www/js/jukebox.js', 'www/js/qrcode.min.js'] as $path) {
             self::assertFileExists($root . '/' . $path);
             self::assertStringContainsString(htmlspecialchars(jukeboxAssetUrl($path), ENT_QUOTES, 'UTF-8'), $html);
             self::assertStringContainsString('&v=' . hash_file('sha256', $root . '/' . $path), html_entity_decode($html));

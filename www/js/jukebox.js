@@ -73,6 +73,7 @@ let qrModalInactivityTimer = null;
 // Selection screen inactivity
 const SELECTION_SCROLL_TIMEOUT = 60 * 1000;
 let selectionScrollTimer = null;
+let categoryInactivityTimer = null;
 
 const SELECTION_ATTRACT_TIMEOUT = 120 * 1000;
 let selectionAttractTimer = null;
@@ -94,6 +95,20 @@ let songLayout = 'grid';
 let splitLayout = false;
 let splitNowPlayingKey = null;
 let songCatalogue = [];
+// Categories only change which catalogue entries are visible, never playback.
+const ALL_SONGS_CATEGORY = 'all-songs';
+let categorySettings = { enabled: false, showCounts: false, items: [] };
+let activeCategory = ALL_SONGS_CATEGORY;
+let catalogueRevision = 0;
+let catalogueLoading = false;
+let catalogueReady = false;
+let popularRefreshRevision = 0;
+const CATEGORY_AUTO_IDS = ['auto-most-popular', 'auto-trending-today', 'auto-recently-added', 'auto-not-played-today'];
+
+function automaticCategoriesEnabled() {
+    return categorySettings.enabled === true &&
+        Object.values(categorySettings.automatic || {}).some(value => value === true);
+}
 const SPLIT_QUEUE_ROWS = 3;
 
 function popularBadgeMarkup(isPopular) {
@@ -341,6 +356,7 @@ async function loadConfiguration() {
         showQueuePositions: data.config.ui.showQueuePositions !== false
     };
     showMostPopular = data.config.ui.showMostPopular !== false;
+    categorySettings = data.config.categories || { enabled: false, showCounts: false, items: [] };
     splitLayout = data.config.ui.layout === 'split';
     songLayout = splitLayout || data.config.ui.layout === 'list' ? 'list' : 'grid';
     applyJukeboxTheme(data.config.theme);
@@ -371,6 +387,9 @@ async function loadConfiguration() {
 
 // Load sequences
 async function loadSequences() {
+    const revision = ++catalogueRevision;
+    catalogueLoading = true;
+    catalogueReady = false;
     const grid =
         document.getElementById(
             'sequenceGrid'
@@ -382,6 +401,8 @@ async function loadSequences() {
             'loadingSongsTemplate'
         );
     }
+    const tabs = document.getElementById('jukeboxCategoryTabs');
+    if (tabs) tabs.hidden = true;
 
     try {
         const response = await fetch(
@@ -399,10 +420,14 @@ async function loadSequences() {
             );
         }
 
-        renderSequences(
-            data.sequences
-        );
+        if (revision !== catalogueRevision) return;
+        categorySettings = data.categories || { enabled: false, showCounts: false, items: [] };
+        catalogueLoading = false;
+        renderSequences(data.sequences);
+        startPopularBadgeMonitor();
     } catch (error) {
+        if (revision !== catalogueRevision) return;
+        catalogueLoading = false;
         console.error(
             'Unable to load sequences:',
             error
@@ -417,8 +442,117 @@ async function loadSequences() {
     }
 }
 
-// Render sequences
+// Only categories with selectable songs are shown. All Songs always includes
+// uncategorised songs and maintains the original display order.
+function availableCategoryTabs() {
+    if (categorySettings.enabled !== true || !Array.isArray(categorySettings.items)) return [];
+    const counts = new Map();
+    for (const song of songCatalogue) {
+        if (!Array.isArray(song.categoryIds)) continue;
+        for (const id of new Set(song.categoryIds)) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const categories = categorySettings.items.filter(item =>
+        item && typeof item.id === 'string' && typeof item.name === 'string'
+        && item.id !== ALL_SONGS_CATEGORY && counts.has(item.id)
+    ).map(item => ({ id: item.id, name: item.name, count: counts.get(item.id) }));
+    return categories.length ? [
+        { id: ALL_SONGS_CATEGORY, name: 'All Songs', count: songCatalogue.length },
+        ...categories
+    ] : [];
+}
+
+function songsInActiveCategory() {
+    return activeCategory === ALL_SONGS_CATEGORY ? songCatalogue : songCatalogue.filter(
+        song => Array.isArray(song.categoryIds) && song.categoryIds.includes(activeCategory)
+    );
+}
+
+function applyCategoryDisplay(tabs, visible) {
+    const display = categorySettings.display || {};
+    tabs.dataset.alignment = display.alignment === 'centre' ? 'centre' : 'left';
+    tabs.dataset.style = ['rounded', 'pill', 'underline'].includes(display.style) ? display.style : 'rounded';
+    const variables = { background: '--category-background', text: '--category-text',
+        activeBackground: '--category-active-background', activeText: '--category-active-text' };
+    for (const [key, variable] of Object.entries(variables)) {
+        if (display.colourMode === 'custom' && /^#[0-9a-f]{6}$/i.test(display[key] || '')) {
+            tabs.style.setProperty?.(variable, display[key]);
+        } else {
+            tabs.style.removeProperty?.(variable);
+        }
+    }
+    const sticky = visible && display.sticky === true;
+    document.getElementById('selectionScreen')?.classList.toggle('jukebox-sticky-categories', sticky);
+    const parent = document.getElementById(sticky && !splitLayout ? 'selectionStatus' : 'selectionHeader');
+    if (parent && tabs.parentElement !== parent) parent.appendChild(tabs);
+}
+
+function renderCategoryTabs(preserveScroll = false) {
+    const categories = availableCategoryTabs();
+    const previous = activeCategory;
+    if (!categories.some(item => item.id === activeCategory)) activeCategory = ALL_SONGS_CATEGORY;
+    const tabs = document.getElementById('jukeboxCategoryTabs');
+    if (!tabs) return;
+    tabs.hidden = categories.length === 0;
+    applyCategoryDisplay(tabs, categories.length > 0);
+    document.getElementById('sequenceGrid')?.classList.toggle('jukebox-categories-active', categories.length > 0);
+    const scroll = tabs.scrollLeft;
+    const focusedId = document.activeElement?.dataset?.categoryId;
+    tabs.replaceChildren();
+    for (const category of categories) {
+        const button = document.createElement('button');
+        button.className = 'jukebox-category-tab';
+        button.type = 'button';
+        button.dataset.categoryId = category.id;
+        button.setAttribute('aria-pressed', String(category.id === activeCategory));
+        button.textContent = category.name;
+        if (categorySettings.showCounts === true) {
+            const count = document.createElement('span');
+            count.className = 'jukebox-category-count';
+            count.textContent = String(category.count);
+            button.appendChild(count);
+        }
+        button.addEventListener('click', () => selectCategory(category.id));
+        tabs.appendChild(button);
+        if (category.id === focusedId) button.focus?.({ preventScroll: true });
+    }
+    tabs.scrollLeft = previous !== activeCategory || (!preserveScroll && activeCategory === ALL_SONGS_CATEGORY) ? 0 : scroll;
+}
+
+function selectCategory(id, programmatic = false) {
+    if (id === activeCategory || (!programmatic && Date.now() < attractSelectionLockedUntil)) return;
+    if (id !== ALL_SONGS_CATEGORY && !availableCategoryTabs().some(item => item.id === id)) return;
+    activeCategory = id;
+    const tabs = document.getElementById('jukeboxCategoryTabs');
+    if (tabs) {
+        for (const button of tabs.querySelectorAll('button')) {
+            button.setAttribute('aria-pressed', String(button.dataset.categoryId === id));
+        }
+        if (id === ALL_SONGS_CATEGORY) tabs.scrollLeft = 0;
+    }
+    renderVisibleSequences();
+    // Sticky navigation may be used deep in a long list. Start the newly
+    // filtered list at the top, without changing playback or queue state.
+    const grid = document.getElementById('sequenceGrid');
+    const screen = document.getElementById('selectionScreen');
+    if (splitLayout && grid) {
+        grid.scrollTop = 0;
+        if (screen && screen.scrollHeight > screen.clientHeight) screen.scrollTop = 0;
+    } else if (screen) {
+        screen.scrollTop = 0;
+    }
+}
+
 function renderSequences(sequences) {
+    catalogueRevision++;
+    catalogueReady = true;
+    songCatalogue = Array.isArray(sequences) ? sequences : [];
+    renderCategoryTabs();
+    renderVisibleSequences();
+}
+
+// Render the visible subset without replacing the complete song catalogue.
+function renderVisibleSequences() {
+    const sequences = songsInActiveCategory();
     const container =
         document.getElementById(
             'sequenceGrid'
@@ -429,12 +563,7 @@ function renderSequences(sequences) {
     }
 
     container.innerHTML = '';
-    songCatalogue = Array.isArray(sequences) ? sequences : [];
-
-    if (
-        !sequences ||
-        sequences.length === 0
-    ) {
+    if (sequences.length === 0) {
         renderTemplate(
             container,
             'noSequencesTemplate'
@@ -511,6 +640,8 @@ function renderSequences(sequences) {
         }
     );
     updateSongStatusIndicators();
+    // Newly rendered cards must immediately respect connection and queue state.
+    updateQueueAvailability(isQueueFull);
 }
 
 // Discard status requests issued before a newly accepted playback command.
@@ -1495,6 +1626,8 @@ function showLockoutScreen(seconds) {
 }
 
 function showScreen(id) {
+    const returningToSelection = id === 'selectionScreen' &&
+        !document.getElementById('selectionScreen')?.classList.contains('active');
     document
         .querySelectorAll(
             '.jukebox-screen'
@@ -1508,6 +1641,7 @@ function showScreen(id) {
         );
 
     if (id !== 'selectionScreen') {
+        clearTimeout(categoryInactivityTimer);
         clearInterval(queueTimer);
         closeQueueModal();
     }
@@ -1524,6 +1658,9 @@ function showScreen(id) {
 
         // Move the clock into the active screen
         moveJukeboxClock(screen);
+    }
+    if (returningToSelection && categorySettings.display?.remember === false) {
+        selectCategory(ALL_SONGS_CATEGORY, true);
     }
 }
 
@@ -2952,6 +3089,8 @@ function openQrModal() {
         'false'
     );
 
+    // Pause category reset while the visitor is using the donation modal.
+    clearTimeout(categoryInactivityTimer);
     // Start inactivity countdown.
     startQrModalInactivityTimer();
 }
@@ -2970,6 +3109,7 @@ function closeQrModal() {
         return;
     }
 
+    const wasOpen = modal.classList.contains('is-open');
     modal.classList.remove(
         'is-open'
     );
@@ -2978,6 +3118,7 @@ function closeQrModal() {
         'aria-hidden',
         'true'
     );
+    if (wasOpen) resetCategoryInactivityTimer();
 }
 
 function startQrModalInactivityTimer() {
@@ -3008,9 +3149,27 @@ function resetQrModalInactivityTimer() {
     startQrModalInactivityTimer();
 }
 
+function resetCategoryInactivityTimer() {
+    clearTimeout(categoryInactivityTimer);
+    const screen = document.getElementById('selectionScreen');
+    const qrModal = document.getElementById('qrModal');
+    const queueModal = document.getElementById('queueModal');
+    const modalOpen = () => qrModal?.classList.contains('is-open') || queueModal?.classList.contains('is-open');
+    const configuredReset = categorySettings.display?.resetAfterSeconds;
+    const seconds = [0, 30, 60, 120, 300, 600].includes(configuredReset) ? configuredReset : 60;
+    if (categorySettings.enabled !== true || seconds === 0 || !screen?.classList.contains('active') || modalOpen()) return;
+    categoryInactivityTimer = setTimeout(() => {
+        if (activeCategory !== ALL_SONGS_CATEGORY && screen.classList.contains('active') && !modalOpen()) {
+            selectionAutoScrolling = true;
+            selectCategory(ALL_SONGS_CATEGORY, true);
+        }
+    }, seconds * 1000);
+}
+
 function resetSelectionInactivityTimer() {
     clearTimeout(selectionScrollTimer);
     clearTimeout(selectionAttractTimer);
+    resetCategoryInactivityTimer();
 
     const selectionScreen =
         document.getElementById(
@@ -3088,10 +3247,12 @@ if (selectionScreen) {
         { passive: true, capture: true }
     );
 
-    selectionScreen.addEventListener(
-        'keydown',
-        resetSelectionInactivityTimer
-    );
+    for (const event of ['keydown', 'wheel']) {
+        selectionScreen.addEventListener(event, function () {
+            selectionAutoScrolling = false;
+            resetSelectionInactivityTimer();
+        }, { passive: event === 'wheel' });
+    }
 }
 
 function showAttractScreen() {
@@ -3359,9 +3520,38 @@ function applyJukeboxTheme(theme) {
     });
 }
 
-// Refresh Most Popular badge without rebuilding song tiles
+// Refresh only the derived memberships. A manual tab remains selected
+// unless it is removed on the next full catalogue load.
+function refreshAutomaticMemberships(data) {
+    if (!catalogueReady || !automaticCategoriesEnabled() || !Array.isArray(data.categories?.items) ||
+        !Array.isArray(categorySettings.items)) return false;
+    const beforeTabs = JSON.stringify(availableCategoryTabs());
+    const beforeVisible = JSON.stringify(songsInActiveCategory().map(song => song.id));
+    const previous = activeCategory;
+    const incoming = new Map(data.sequences.map(song => [song.id, song]));
+    const autoItems = data.categories.items.filter(item => CATEGORY_AUTO_IDS.includes(item.id));
+    const autoIds = autoItems.map(item => item.id);
+    categorySettings.items = categorySettings.items.filter(item => !CATEGORY_AUTO_IDS.includes(item.id)).concat(autoItems);
+    for (const song of songCatalogue) {
+        const manual = (song.categoryIds || []).filter(id => !CATEGORY_AUTO_IDS.includes(id));
+        const fresh = incoming.get(song.id)?.categoryIds;
+        const automatic = Array.isArray(fresh) ? fresh.filter(id => autoIds.includes(id)) : [];
+        song.categoryIds = manual.concat(automatic);
+    }
+    if (beforeTabs !== JSON.stringify(availableCategoryTabs())) renderCategoryTabs(true);
+    if (previous !== activeCategory || beforeVisible !== JSON.stringify(songsInActiveCategory().map(song => song.id))) {
+        renderVisibleSequences();
+        return true;
+    }
+    return false;
+}
+
+// Reuse the existing Most Popular refresh for automatic categories, even
+// when the owner hides the independent Most Popular badge.
 async function refreshMostPopularBadge() {
-    if (!showMostPopular) return;
+    if ((!showMostPopular && !automaticCategoriesEnabled()) || catalogueLoading) return;
+    const revision = ++popularRefreshRevision;
+    const catalogue = catalogueRevision;
     const container = document.getElementById(
         'sequenceGrid'
     );
@@ -3388,12 +3578,21 @@ async function refreshMostPopularBadge() {
             return;
         }
 
-        if (!showMostPopular) return;
+        if (revision !== popularRefreshRevision || catalogue !== catalogueRevision || catalogueLoading) return;
 
         // Find the current most popular sequence
         const mostPopular = data.sequences.find(
             sequence => sequence.mostPopular === true
         );
+
+        // Keep hidden catalogue entries current so switching tabs cannot
+        // restore a stale Most Popular badge.
+        for (const song of songCatalogue) {
+            song.mostPopular = Boolean(mostPopular && song.id === mostPopular.id);
+        }
+
+        const rebuilt = refreshAutomaticMemberships(data);
+        if (!showMostPopular || rebuilt) return;
 
         // Find the existing song buttons
         const buttons = container.querySelectorAll(
@@ -3451,7 +3650,7 @@ async function refreshMostPopularBadge() {
 
 function startPopularBadgeMonitor() {
     clearInterval(popularBadgeTimer);
-    if (!showMostPopular) return;
+    if (!showMostPopular && !automaticCategoriesEnabled()) return;
 
     popularBadgeTimer = setInterval(
         refreshMostPopularBadge,
@@ -3481,6 +3680,7 @@ function openQueueModal() {
 
     modal.classList.add('is-open');
     modal.setAttribute('aria-hidden', 'false');
+    clearTimeout(categoryInactivityTimer);
 }
 
 function closeQueueModal() {
@@ -3490,8 +3690,10 @@ function closeQueueModal() {
         return;
     }
 
+    const wasOpen = modal.classList.contains('is-open');
     modal.classList.remove('is-open');
     modal.setAttribute('aria-hidden', 'true');
+    if (wasOpen) resetCategoryInactivityTimer();
 }
 
 function initialiseQueueModal() {

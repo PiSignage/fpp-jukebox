@@ -1,0 +1,75 @@
+/* Optional category navigation; follows every existing theme preset. */
+.jukebox-category-tabs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 18px 0 0;
+    padding: 4px 4px 10px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--jukebox-muted) transparent;
+}
+
+.jukebox-category-tabs[hidden] {
+    display: none;
+}
+
+.jukebox-category-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    min-height: 46px;
+    padding: 10px 18px;
+    border: 1px solid var(--jukebox-muted);
+    border-radius: 10px;
+    background: var(--category-background, var(--jukebox-card-background));
+    color: var(--category-text, var(--jukebox-text));
+    font: inherit;
+    font-size: clamp(1rem, 1.8vw, 1.2rem);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.jukebox-category-tab:is([aria-pressed="true"], [data-preview-selected="true"]) {
+    background: var(--category-active-background, var(--jukebox-accent));
+    color: var(--category-active-text, var(--jukebox-accent-text));
+    border-color: var(--category-active-background, var(--jukebox-accent));
+}
+
+.jukebox-category-tab:focus-visible {
+    outline: 2px solid var(--category-active-background, var(--jukebox-accent));
+    outline-offset: 2px;
+}
+
+.jukebox-category-count {
+    font-size: .8em;
+    opacity: .8;
+}
+
+
+/* Auto margins centre a short row but collapse when the row overflows,
+   keeping the first and last tabs reachable on narrow touchscreens. */
+.jukebox-category-tabs[data-alignment="centre"] > :first-child { margin-inline-start: auto; }
+.jukebox-category-tabs[data-alignment="centre"] > :last-child { margin-inline-end: auto; }
+.jukebox-category-tabs[data-style="pill"] .jukebox-category-tab { border-radius: 999px; }
+.jukebox-category-tabs[data-style="underline"] .jukebox-category-tab {
+    border: 0;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--category-text, var(--jukebox-text));
+}
+.jukebox-category-tabs[data-style="underline"] .jukebox-category-tab:is([aria-pressed="true"], [data-preview-selected="true"]) {
+    border-bottom-color: var(--category-active-background, var(--jukebox-accent));
+    background: transparent;
+    color: var(--category-text, var(--jukebox-text));
+}
+
+#themePreviewCategoryTabs .jukebox-category-tab { cursor: default; }

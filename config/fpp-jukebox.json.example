@@ -45,5 +45,29 @@
         "showQueuePositions": true,
         "showMostPopular": true
     },
+    "categories": {
+        "enabled": false,
+        "showCounts": false,
+        "items": [],
+        "assignments": [],
+        "display": {
+            "alignment": "left",
+            "style": "rounded",
+            "colourMode": "theme",
+            "background": "#222222",
+            "text": "#ffffff",
+            "activeBackground": "#ffffff",
+            "activeText": "#000000",
+            "sticky": false,
+            "remember": true,
+            "resetAfterSeconds": 60
+        },
+        "automatic": {
+            "mostPopular": false,
+            "trendingToday": false,
+            "recentlyAdded": false,
+            "notPlayedToday": false
+        }
+    },
     "sequences": []
 }
