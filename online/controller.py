@@ -194,6 +194,43 @@ def sync_configuration(cloud, payload):
         result = cloud.call("PUT", "/configuration", payload)
     return payload, result.get("splitLayout") is True
 
+def catalogue_payload(response):
+    """A single atomic catalogue/category snapshot, compatible with old websites.
+
+    Categories are an optional top-level field: legacy versions validate only
+    the unchanged sequence/title records. Derive memberships from the public
+    /sequences response, never from the private settings or statistics file.
+    """
+    songs = response["sequences"]
+    payload = {"songs": [{"sequence": song["id"], "title": song["title"] or song["id"]} for song in songs]}
+    categories = response.get("categories")
+    if not isinstance(categories, dict):
+        return payload
+
+    enabled = categories.get("enabled") is True
+    items = [{"id": item["id"], "name": item["name"]} for item in categories.get("items", [])]
+    valid_ids = {item["id"] for item in items}
+    display = {"alignment": "left", "style": "rounded", "colourMode": "theme",
+               "background": "#222222", "text": "#ffffff", "activeBackground": "#ffffff",
+               "activeText": "#000000", "sticky": False, "remember": True, "resetAfterSeconds": 60}
+    automatic = dict.fromkeys(("mostPopular", "trendingToday", "recentlyAdded", "notPlayedToday"), False)
+    for options, source in ((display, categories.get("display") or {}),
+                            (automatic, categories.get("automatic") or {})):
+        for key in options:
+            if key in source:
+                options[key] = source[key]
+    assignments = []
+    if enabled:
+        for song in songs:
+            ids = list(dict.fromkeys(ident for ident in song.get("categoryIds", []) if ident in valid_ids))
+            if ids:
+                assignments.append({"sequence": song["id"], "categoryIds": ids})
+    payload["categories"] = {"enabled": enabled, "showCounts": categories.get("showCounts") is True,
+                             "items": items, "display": display, "automatic": automatic,
+                             "assignments": assignments}
+    return payload
+
+
 def playback(config, status, songs, queue, split_supported=False):
     ids = [s["id"] for s in songs]
     current = None
@@ -354,6 +391,7 @@ async def run():
     queue_task=asyncio.create_task(queue_worker())
     previous=None
     last_catalog=0
+    last_categories=None
     last_playback=0
     last_signature=None
     last_artwork=None
@@ -364,7 +402,8 @@ async def run():
             try:
                 config=(await asyncio.to_thread(local,"/config"))["config"]
                 current=await asyncio.to_thread(local,"/status")
-                songs=(await asyncio.to_thread(local,"/sequences"))["sequences"]
+                sequence_response=await asyncio.to_thread(local,"/sequences")
+                songs=sequence_response["sequences"]
                 queue=(await asyncio.to_thread(local,"/queue"))["queue"]
                 manual=force.is_set()
                 force.clear()
@@ -372,22 +411,28 @@ async def run():
                 if manual or payload!=previous:
                     previous,supported=await asyncio.to_thread(sync_configuration,cloud,payload)
                     status["split_layout_supported"]=supported
-                catalog=[{"sequence":s["id"],"title":s["title"] or s["id"]} for s in songs]
+                catalogue=catalogue_payload(sequence_response)
+                catalog=catalogue["songs"]
+                categories=catalogue.get("categories")
                 artwork_state=await asyncio.to_thread(artwork_signature,songs)
-                if manual or status.get("catalog")!=catalog or artwork_state!=last_artwork or time.monotonic()-last_catalog>=300:
-                    result=await asyncio.to_thread(cloud.call,"PUT","/songs",{"songs":catalog})
+                full_sync=manual or status.get("catalog")!=catalog or artwork_state!=last_artwork or time.monotonic()-last_catalog>=300
+                if full_sync or categories!=last_categories:
+                    result=await asyncio.to_thread(cloud.call,"PUT","/songs",catalogue)
+                    last_categories=categories
                     status["catalog"]=catalog
-                    last_catalog=time.monotonic()
                     status["song_count"]=len(catalog)
-                    last_artwork=artwork_state
-                    await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue,status.get("split_layout_supported",False)))
-                    def progress(done,total):
-                        status.update(sync_phase="artwork",sync_done=done,sync_total=total)
-                        publish_status(status)
-                    status["artwork_errors"]=await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {},progress)
-                    status["sync_phase"]="complete" if not status["artwork_errors"] else "errors"
-                    current=await asyncio.to_thread(local,"/status")
-                    queue=(await asyncio.to_thread(local,"/queue"))["queue"]
+                    # Membership/appearance changes alone don't require artwork uploads.
+                    if full_sync:
+                        last_catalog=time.monotonic()
+                        last_artwork=artwork_state
+                        await asyncio.to_thread(cloud.call,"PUT","/playback",playback(config,current,songs,queue,status.get("split_layout_supported",False)))
+                        def progress(done,total):
+                            status.update(sync_phase="artwork",sync_done=done,sync_total=total)
+                            publish_status(status)
+                        status["artwork_errors"]=await asyncio.to_thread(sync_artwork,cloud,songs,result.get("artwork") or {},progress)
+                        status["sync_phase"]="complete" if not status["artwork_errors"] else "errors"
+                        current=await asyncio.to_thread(local,"/status")
+                        queue=(await asyncio.to_thread(local,"/queue"))["queue"]
                 state=playback(config,current,songs,queue,status.get("split_layout_supported",False))
                 background=state.get("background")
                 signature=(state["current"],state["queue"],state["mostPopular"],state["lockoutRemaining"]>0,
