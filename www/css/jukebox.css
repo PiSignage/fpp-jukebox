@@ -150,6 +150,12 @@ body {
     padding-bottom: 30px;
 }
 
+/* Keep card sizes stable between populated and single-song categories.
+   Existing responsive grid rules below still take precedence. */
+.jukebox-grid:where(.jukebox-categories-active:not(.jukebox-list)) {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
 .jukebox-grid:has(.jukebox-no-sequences),
 .jukebox-grid:has(.jukebox-loading) {
     flex: 1;
@@ -2088,4 +2094,34 @@ body:has(#attractScreen.is-open) .jukebox-clock {
     .jukebox-split .jukebox-clock { padding-top: 12px; }
     .jukebox-split .jukebox-header { padding-top: 12px; }
     .jukebox-split .jukebox-qr-button-container { padding-bottom: 12px; }
+}
+
+/* The tabs live in the existing right-hand header in split layout. */
+.jukebox-split .jukebox-header {
+    min-width: 0;
+}
+
+.jukebox-split .jukebox-category-tabs {
+    margin-top: 10px;
+    padding-bottom: 6px;
+}
+
+/* Sticky tabs share the existing status panel without overlapping it. */
+.selection-status > .jukebox-category-tabs {
+    margin-top: 0;
+    padding-bottom: 4px;
+}
+
+#selectionScreen.jukebox-sticky-categories:not(.jukebox-split) .selection-status {
+    top: 0;
+    flex-shrink: 0;
+}
+
+@media (orientation: portrait) and (max-height: 700px) {
+    #selectionScreen.jukebox-split.jukebox-sticky-categories .jukebox-header {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        background: var(--jukebox-background);
+    }
 }

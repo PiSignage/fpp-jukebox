@@ -1,5 +1,5 @@
 import unittest
-from controller import configuration, playback, sync_configuration, url, websocket_target
+from controller import catalogue_payload, configuration, playback, sync_configuration, url, websocket_target
 
 class ControllerTests(unittest.TestCase):
     def test_https(self):
@@ -108,3 +108,36 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(target.read_text(), "original")
             self.assertEqual((state / "credentials.json").stat().st_mode & 0o777, 0o600)
             self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+
+    def test_legacy_catalogue_has_the_existing_wire_format(self):
+        self.assertEqual(catalogue_payload({"sequences":[{"id":"a.fseq","title":"Song A","artwork":"/file","playCount":99}]}),
+                         {"songs":[{"sequence":"a.fseq","title":"Song A"}]})
+
+    def test_category_snapshot_contains_only_public_catalogue_and_stable_membership(self):
+        songs = [{"id":"a.fseq","title":"Song A","categoryIds":["cat-first","auto-most-popular","cat-first","unknown"],"playCount":10},
+                 {"id":"b.mp4","title":"","categoryIds":["cat-first"]}]
+        items = [{"id":"cat-first","name":"Family"},{"id":"auto-most-popular","name":"Most Popular"}]
+        response = {"sequences":songs,"categories":{"enabled":True,"showCounts":True,"items":items,
+                    "display":{"colourMode":"custom","background":"#123456","resetAfterSeconds":0,"extra":"private"},
+                    "automatic":{"mostPopular":True},"assignments":[{"sequence":"private.fseq","categoryIds":["cat-first"]}]}}
+        payload = catalogue_payload(response)
+        self.assertEqual(payload["songs"], [{"sequence":"a.fseq","title":"Song A"},{"sequence":"b.mp4","title":"b.mp4"}])
+        snapshot = payload["categories"]
+        self.assertEqual(snapshot["items"],items)
+        self.assertEqual(snapshot["assignments"],[{"sequence":"a.fseq","categoryIds":["cat-first","auto-most-popular"]},{"sequence":"b.mp4","categoryIds":["cat-first"]}])
+        self.assertEqual(snapshot["display"]["background"],"#123456")
+        self.assertEqual(snapshot["display"]["resetAfterSeconds"],0)
+        self.assertTrue(snapshot["display"]["remember"])
+        self.assertTrue(snapshot["automatic"]["mostPopular"])
+        self.assertNotIn("extra",snapshot["display"])
+        self.assertEqual(payload,catalogue_payload(response))
+        # Automatic updates change the category snapshot without changing the song catalogue.
+        songs[0]["categoryIds"]=["cat-first"]
+        fresh=catalogue_payload(response)
+        self.assertEqual(fresh["songs"],payload["songs"])
+        self.assertNotEqual(fresh["categories"],snapshot)
+        response["categories"]["enabled"]=False
+        disabled=catalogue_payload(response)["categories"]
+        self.assertFalse(disabled["enabled"])
+        self.assertEqual(disabled["assignments"],[])
+        self.assertEqual(disabled["items"],items)
